@@ -9,7 +9,8 @@ source.exclude_patterns = emergerpay/assets/fonts/NotoSansTamil-Regular.ttf
 version = 0.1.0
 
 # pyzbar + libzbar decode QR codes from camera frames; plyer posts notifications.
-requirements = python3,kivy==2.3.1,pillow,pyzbar,libzbar,plyer,pyjnius,android,reportlab,chardet
+# PDF export uses Pillow on Android (ReportLab's p4a recipe downloads from a non-GitHub host).
+requirements = python3,kivy==2.3.1,pillow,pyzbar,libzbar,plyer,pyjnius,android
 
 icon.filename = %(source.dir)s/emergerpay/assets/icon.png
 presplash.filename = %(source.dir)s/emergerpay/assets/presplash.png
@@ -22,6 +23,8 @@ services = Reminders:emergerpay/platform/reminder_service.py
 
 android.permissions = CAMERA, INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS, VIBRATE, FOREGROUND_SERVICE
 android.api = 34
+android.build_tools_version = 34.0.0
+android.skip_update = True
 # Android 8+ (PRD compatibility NFR)
 android.minapi = 26
 android.archs = arm64-v8a, armeabi-v7a

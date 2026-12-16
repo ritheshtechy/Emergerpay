@@ -79,3 +79,13 @@ def test_app_lock(db):
     t[0] += 31
     assert lock.verify("4826")
     assert "4826" not in str(db.get_setting("lock_hash"))
+
+
+def test_export_pdf_pillow_fallback(svc, db, tmp_path):
+    from emergerpay.core.export import _export_pdf_pillow
+
+    for i in range(40):  # forces a second page
+        pay(svc, amount=str(10 + i))
+    pdf = _export_pdf_pillow(db, datetime(2026, 12, 1), datetime(2027, 1, 1), tmp_path / "p.pdf")
+    data = pdf.read_bytes()
+    assert data[:4] == b"%PDF" and b"/Count 2" in data

@@ -88,6 +88,13 @@ buildozer android deploy run logcat
 
 Set the backend URL with `EMP_API_URL` at build time, or change the `api_url` setting.
 
+The APK lands in `bin/`. It is about 47 MB, holds native code for `arm64-v8a` and `armeabi-v7a`, and runs on Android 8+ (API 26–34). Notes from building it:
+
+- `android.build_tools_version = 34.0.0` is pinned, because buildozer otherwise picks a preview build-tools release that fails to install.
+- With two architectures, the current python-for-android recreates its build venv over the old one for the second architecture. That overlays pip versions and breaks pip (`cannot import name 'capture_logging'`). The fix is to add `shutil.rmtree('venv', ignore_errors=True)` before `python -m venv venv` in `.buildozer/android/platform/python-for-android/pythonforandroid/build.py`. Building a single architecture also avoids it.
+- ReportLab is left out of the Android build because its p4a recipe downloads from hg.reportlab.com. PDF export falls back to Pillow there.
+- If Gradle fails with HTTP 429 from Maven Central, run the build again. It resumes from cache.
+
 ## How the PRD maps to the code
 
 | PRD | Where |
@@ -115,7 +122,7 @@ Set the backend URL with `EMP_API_URL` at build time, or change the `api_url` se
 
 ## Known limits and next steps
 
-- **Phase 0 feasibility still has to be done on real phones.** The intent flow is written to the NPCI deep-link spec and to how UPI apps behave in practice. It has not been tested here against GPay, PhonePe, Paytm or BHIM on a device, and no APK was built in this environment. Some apps block intent payments to personal UPI IDs (PRD section 5). The app warns about this, but only device testing shows what actually happens.
+- **Phase 0 feasibility still has to be done on real phones.** The intent flow is written to the NPCI deep-link spec and to how UPI apps behave in practice. A debug APK builds successfully (see above), but it has not been installed on a device or tested against GPay, PhonePe, Paytm or BHIM. Some apps block intent payments to personal UPI IDs (PRD section 5). The app warns about this, but only device testing shows what actually happens.
 - **iOS is not implemented.** That matches the PRD, where iOS is Phase 3. The core already handles it: `platform="ios"` always asks the user for the status. A kivy-ios platform module and app-scheme launching would still be needed.
 - **SMS verification** (Phase 3, opt-in) is not implemented. Instead, the user can tap *Mark verified* after checking their bank SMS.
 - **OTP SMS:** `server/sms.py` has only a console sender. Plug in a DLT-registered Indian SMS gateway before launch.
