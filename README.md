@@ -1,1 +1,124 @@
-# Emergerpay
+# EMerger Pay
+
+Scan any UPI QR, pay through your own UPI app, and tag every rupee with an expense category.
+
+This repository is a full Python implementation of the EMerger Pay PRD (v0.1):
+
+- **Mobile app** in [Kivy](https://kivy.org), packaged for Android with Buildozer.
+- **Backend API** in FastAPI: OTP login, ledger backup and sync, and the list of payees users have reported.
+- **Core library** in plain Python with no UI imports. It holds the UPI logic, ledger, rules, insights and export, and has unit tests.
+
+EMerger Pay never holds money and never asks for a UPI PIN. It reads the QR code and launches the user's UPI app (GPay, PhonePe, Paytm, BHIM…) with a `upi://pay` intent. When the user returns, it works out the payment status and asks what the payment was for.
+
+![screens](docs/screens_1.png)
+![screens](docs/screens_2.png)
+
+## Layout
+
+```
+main.py                         app entry point (Buildozer packages this)
+buildozer.spec                  Android build config
+android/extra_manifest.xml      <queries> so Android 11+ can list UPI apps
+emergerpay/
+  core/                         platform-independent logic (fully tested)
+    upi.py                      QR parsing/validation, intent URI, response parsing, INR formatting
+    status.py                   PRD section 5 status resolution rules
+    service.py                  scan -> pending -> handoff -> resolve -> categorize flow
+    storage.py                  local-first SQLite ledger (User, Payee, Payment, Expense, Category, Budget)
+    categories.py               16 default categories + merchant category code mapping
+    insights.py                 monthly summary, category breakdown, top payees, budgets
+    export.py                   CSV / PDF export
+    security.py                 app lock PIN (salted PBKDF2, lockout)
+    reminders.py                uncategorized + pending reminders
+    sync.py                     stdlib HTTP client + push/pull/restore
+    qr_decode.py                QR decoding from images (pyzbar, OpenCV fallback)
+    upi_apps.py                 known UPI apps, packages, iOS schemes
+  platform/
+    android.py                  pyjnius: intents, startActivityForResult, FLAG_SECURE, device auth, torch, share
+    desktop.py                  desktop dev platform with a simulated UPI app
+    reminder_service.py         Android background service for notifications
+  ui/                           Kivy screens, widgets, category bottom sheet, i18n (English, Tamil)
+  server/                       FastAPI backend
+  assets/                       icon, splash, EMergerSans font (Roboto + Noto Sans Tamil)
+tests/                          pytest suite (core, server, sync)
+tools/ui_smoke.py               headless end-to-end UI run that saves screenshots
+tools/build_tamil_font.py       rebuilds the merged font
+```
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+```
+
+**Tests**
+
+```bash
+python -m pytest
+```
+
+**Backend.** `EMP_DEV_OTP=1` returns the OTP in the API response so you can log in without an SMS gateway.
+
+```bash
+EMP_DEV_OTP=1 uvicorn emergerpay.server.app:create_app --factory --port 8000
+```
+
+**App on desktop.** There is no UPI app on a desktop, so "Pay with UPI app" opens a *simulated UPI app*. In it you choose what the UPI app returns: success, failure, cancel or no response. Every other step runs the real code. To scan a QR on desktop, use *Gallery* (an image file) or *Paste link* (a `upi://pay?...` string).
+
+```bash
+EMP_API_URL=http://127.0.0.1:8000 python main.py
+```
+
+**Headless UI run** (takes screenshots of every screen):
+
+```bash
+xvfb-run -a python tools/ui_smoke.py screenshots/
+```
+
+**Android APK** (on Linux or macOS with the Android build tooling that Buildozer installs):
+
+```bash
+pip install buildozer cython
+buildozer android debug
+```
+
+```bash
+buildozer android deploy run logcat
+```
+
+Set the backend URL with `EMP_API_URL` at build time, or change the `api_url` setting.
+
+## How the PRD maps to the code
+
+| PRD | Where |
+|---|---|
+| FR-1 mobile + OTP login | `server/app.py` (`/auth/otp/*`), `ui/screens.py` LoginScreen |
+| FR-2 app lock (biometrics / PIN) | `core/security.py`, LockScreen; device biometrics via `KeyguardManager` confirm-credential |
+| FR-3/4 camera scan, flashlight, gallery | ScanScreen + `core/qr_decode.py`; torch via `CameraManager` |
+| FR-5/6 parse + validate UPI fields | `core/upi.py` `parse_upi_qr` |
+| FR-7 suspicious QR warnings | `PaymentService.scan` / `amount_warnings`: duplicates, large amounts, reported payees, personal UPI IDs |
+| FR-8/9 amount keypad (locked if QR has an amount), note ≤ 50 chars | AmountScreen, `parse_amount`, `clean_note` |
+| FR-10/11 confirm, Pending record written before handoff | ConfirmScreen, `PaymentService.create_pending` |
+| FR-12 UPI intent, preferred app | `platform/android.py` `launch_upi`; preferred app saved in settings |
+| FR-13 status resolution | `core/status.py` (the exact section 5 rules), StatusCheckScreen, ResultScreen |
+| FR-14 restore Pending payments after the app is killed | `App.check_open_payments` on start |
+| FR-15 one-tap retry | `PaymentService.retry` |
+| FR-16/17/18 category sheet, suggestions, skip | `ui/category_sheet.py`, `PaymentService.suggest_categories` (same payee → MCC → most used; top 4 chips + More) |
+| FR-19 custom categories, Personal/Business | CategoriesScreen |
+| FR-20 history: search + filters + edit | HistoryScreen, DetailScreen, `Storage.list_payments` |
+| FR-21 monthly summary | InsightsScreen, `core/insights.py` |
+| FR-22 budgets with 80% / 100% alerts | BudgetsScreen, `budget_alerts` |
+| FR-23 CSV / PDF export | `core/export.py`, Settings |
+| FR-24 saved payees | PayeesScreen, favourites strip on Home |
+| Edge cases (section 10) | duplicate scan within 2 min, fixed amount can't be edited, offline-first, draft categories, refunds excluded from totals, no UPI app installed |
+| NFRs | local-first SQLite (WAL, `synchronous=FULL`), screenshot blocking on the confirm screen, root warning, DPDP export + delete, English + Tamil |
+
+## Known limits and next steps
+
+- **Phase 0 feasibility still has to be done on real phones.** The intent flow is written to the NPCI deep-link spec and to how UPI apps behave in practice. It has not been tested here against GPay, PhonePe, Paytm or BHIM on a device, and no APK was built in this environment. Some apps block intent payments to personal UPI IDs (PRD section 5). The app warns about this, but only device testing shows what actually happens.
+- **iOS is not implemented.** That matches the PRD, where iOS is Phase 3. The core already handles it: `platform="ios"` always asks the user for the status. A kivy-ios platform module and app-scheme launching would still be needed.
+- **SMS verification** (Phase 3, opt-in) is not implemented. Instead, the user can tap *Mark verified* after checking their bank SMS.
+- **OTP SMS:** `server/sms.py` has only a console sender. Plug in a DLT-registered Indian SMS gateway before launch.
+- **Encryption at rest:** the ledger lives in the app's private storage and relies on Android file-based encryption. For field-level encryption, switch to SQLCipher.
+- **Scheduled reminders:** they run from a background service that checks every 15 minutes, not from exact alarms.
+- **Tamil:** only the main labels are translated, and switching language needs an app restart.

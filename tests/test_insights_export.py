@@ -1,0 +1,81 @@
+import csv
+import io
+from datetime import datetime
+from decimal import Decimal
+
+from emergerpay.core.export import export_csv, export_pdf
+from emergerpay.core.insights import budget_alerts, month_bounds, monthly_summary, shift_month
+from emergerpay.core.reminders import due_reminders
+from emergerpay.core.security import AppLock
+from tests.conftest import FIXED_QR, MERCHANT_QR
+from tests.test_service import pay
+
+import pytest
+
+
+def test_month_helpers():
+    assert shift_month("2026-01", -1) == "2025-12"
+    assert shift_month("2026-12", 1) == "2027-01"
+    assert month_bounds("2026-12") == (datetime(2026, 12, 1), datetime(2027, 1, 1))
+
+
+def test_monthly_summary_and_budget(svc, db, clock):
+    food = db.find_category("Food & Dining")
+    i1, _ = pay(svc, amount="100")
+    svc.categorize(i1.payment.id, food.id)
+    i2, _ = pay(svc, qr=FIXED_QR)
+    i3, _ = pay(svc, amount="50", resp="Status=FAILURE")
+    i4, _ = pay(svc, amount="30")
+    svc.categorize(i4.payment.id, db.find_category("Business").id)
+    i5, _ = pay(svc, amount="1000")
+    svc.mark_refunded(i5.payment.id)
+
+    db.set_budget(food.id, "2026-12", Decimal("120"))
+    s = monthly_summary(db, "2026-12")
+    assert s.total == Decimal("379.50") and s.count == 3
+    assert s.business_total == Decimal("30.00") and s.uncategorized_count == 1
+    assert s.by_category[0].name == "Uncategorized" and s.by_category[0].amount == Decimal("249.50")
+    assert abs(sum(t.share for t in s.by_category) - 1) < 1e-9
+    assert s.top_payees[0].name == "Big Store"
+    assert s.budgets[0].level == "warn"
+    assert "83%" in budget_alerts(db, "2026-12", food.id)[0]
+    i6, _ = pay(svc, amount="40")
+    svc.categorize(i6.payment.id, food.id)
+    assert "exceeded" in budget_alerts(db, "2026-12", food.id)[0]
+
+
+def test_export_csv_pdf(svc, db, tmp_path):
+    i1, _ = pay(svc, amount="1234.5")
+    svc.categorize(i1.payment.id, db.find_category("Shopping").id, tags=["gift", "diwali"])
+    text = export_csv(db, datetime(2026, 12, 1), datetime(2027, 1, 1), tmp_path / "x.csv")
+    rows = list(csv.reader(io.StringIO(text)))
+    assert rows[0][0] == "Date" and rows[1][4] == "1234.50" and rows[1][6] == "Shopping"
+    assert rows[1][9] == "diwali;gift"
+    pdf = export_pdf(db, datetime(2026, 12, 1), datetime(2027, 1, 1), tmp_path / "x.pdf")
+    assert pdf.read_bytes()[:4] == b"%PDF"
+
+
+def test_reminders(svc, db, clock):
+    pay(svc)                 # uncategorized
+    pay(svc, resp=None)      # pending
+    keys = {r.key.split("-")[0] for r in due_reminders(svc)}
+    assert keys == {"uncategorized", "pending"}
+    db.set_setting("reminder_enabled", "0")
+    assert {r.key.split("-")[0] for r in due_reminders(svc)} == {"pending"}
+
+
+def test_app_lock(db):
+    t = [1000.0]
+    lock = AppLock(db, clock=lambda: t[0])
+    assert lock.verify("anything")  # disabled
+    for bad in ("123", "abcd", "1111", "1234"):
+        with pytest.raises(ValueError):
+            lock.set_pin(bad)
+    lock.set_pin("4826")
+    assert lock.enabled and lock.verify("4826") and not lock.verify("0000")
+    for _ in range(4):
+        lock.verify("0000")
+    assert lock.locked_out_for() > 0 and not lock.verify("4826")
+    t[0] += 31
+    assert lock.verify("4826")
+    assert "4826" not in str(db.get_setting("lock_hash"))

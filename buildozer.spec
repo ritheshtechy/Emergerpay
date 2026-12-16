@@ -1,0 +1,36 @@
+[app]
+title = EMerger Pay
+package.name = emergerpay
+package.domain = org.emerger
+source.dir = .
+source.include_exts = py,png,jpg,kv,ttf,txt
+source.exclude_dirs = tests,tools,bin,.buildozer,.git,emergerpay/server,android
+source.exclude_patterns = emergerpay/assets/fonts/NotoSansTamil-Regular.ttf
+version = 0.1.0
+
+# pyzbar + libzbar decode QR codes from camera frames; plyer posts notifications.
+requirements = python3,kivy==2.3.1,pillow,pyzbar,libzbar,plyer,pyjnius,android,reportlab,chardet
+
+icon.filename = %(source.dir)s/emergerpay/assets/icon.png
+presplash.filename = %(source.dir)s/emergerpay/assets/presplash.png
+android.presplash_color = #0f6b5c
+orientation = portrait
+fullscreen = 0
+
+# Background reminders (daily uncategorized reminder, pending payment re-asks).
+services = Reminders:emergerpay/platform/reminder_service.py
+
+android.permissions = CAMERA, INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS, VIBRATE, FOREGROUND_SERVICE
+android.api = 34
+# Android 8+ (PRD compatibility NFR)
+android.minapi = 26
+android.archs = arm64-v8a, armeabi-v7a
+android.allow_backup = False
+# <queries> so Android 11+ lets us list installed UPI apps
+android.extra_manifest_xml = ./android/extra_manifest.xml
+android.accept_sdk_license = True
+android.enable_androidx = True
+
+[buildozer]
+log_level = 2
+warn_on_root = 1
