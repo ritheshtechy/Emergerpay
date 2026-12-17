@@ -215,6 +215,12 @@ teastall@okaxis
 From: ASHA KUMAR (State Bank of India)
 asha@oksbi""",
     "blurry": "",
+    # Amount in an odd place with no ₹ sign: the user picks it from the numbers found.
+    "noamount": """Payment done
+Juice Point
+juice@okaxis
+75 · order 12
+Ref 634599887766""",
 }
 
 
@@ -360,6 +366,21 @@ def _():
 @step("unreadable screenshot -> asks to fill in", 1.0)
 def _():
     share("blurry")
+
+
+@step("amount not found -> tap it from the numbers on the receipt", 1.0)
+def _():
+    share("noamount")
+
+
+@step("tap the amount chip fills the amount")
+def _():
+    expect_text("Which is the amount? Tap it:")
+    assert field_with_hint("Amount").text == ""
+    shot("03b_pick_amount")
+    tap("₹75.00")
+    assert field_with_hint("Amount").text == "75.00"
+    tap("Cancel")
 
 
 @step("unreadable: amount empty, user fills it")

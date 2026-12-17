@@ -211,3 +211,36 @@ def test_rs_inside_a_word_is_not_an_amount():
 def test_amount_with_tick_or_arrow():
     assert parse_receipt("Paid to\nCafe\n₹99 ✓").amount == Decimal("99.00")
     assert parse_receipt("Paid to\nCafe\nZ 250 >").amount == Decimal("250.00")
+
+
+def test_amount_candidates_leave_out_refs_dates_and_status_bar():
+    from emergerpay.core.receipt import amount_candidates
+
+    text = ("9:44\n82\nTransaction Successful\n08:41 pm on 17 Dec 2026\nPaid to\nAsma briyani king\n"
+            "Q338515422@ybl\nF1\nDebited from XXXXXXXX4321\nUTR: 634512345678\nBalance 2,340.50")
+    c = amount_candidates(text)
+    assert c[0] == Decimal("1.00")                      # misread ₹ sign ranks first
+    assert Decimal("2340.50") in c
+    for bad in ("82", "17", "2026", "8", "41", "4321", "634512345678", "338515422"):
+        assert Decimal(bad) not in c, bad
+
+
+def test_candidates_ordered_by_size_and_offered_when_amount_missing():
+    from emergerpay.core.receipt import amount_candidates
+
+    text = "Paid to\nCafe\n150\nOrder 23"
+    layout = "28\tPaid to\n30\tCafe\n96\t150\n24\tOrder 23\n"
+    assert amount_candidates(text, layout)[:2] == [Decimal("150.00"), Decimal("23.00")]
+    r = parse_receipt("Paid to\nCafe\nOrder 23 items 4\nnothing big")
+    assert r.amount is None or r.amount in (Decimal("23.00"), Decimal("4.00"))
+    assert set(r.candidates) | {r.amount} >= {Decimal("23.00"), Decimal("4.00")}
+
+
+def test_no_text_note():
+    assert "No text could be read" in parse_receipt("").notes[0]
+
+
+def test_amount_after_keyword():
+    assert parse_receipt("Payment done\nJuice Point\nAmount paid 75 for order 12").amount == Decimal("75.00")
+    assert parse_receipt("Total: 1,250.00\nTo Cafe").amount == Decimal("1250.00")
+    assert parse_receipt("Debited from A/c XX4321\nSent to Cafe\n₹60").amount == Decimal("60.00")

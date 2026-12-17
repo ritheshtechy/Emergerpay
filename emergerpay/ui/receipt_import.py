@@ -174,6 +174,16 @@ class ReceiptSheet(BottomSheet):
             b.add_widget(muted("Check the amount and who you paid.", color=T.WARN))
         b.add_widget(muted("Amount"))
         b.add_widget(detached(self.amount))
+        if d.candidates:
+            b.add_widget(muted("Which is the amount? Tap it:" if not d.usable else "Not right? Tap the amount:",
+                               color=T.WARN if not d.usable else T.MUTED))
+            row = StackLayout(size_hint_y=None, spacing=dp(8))
+            row.bind(minimum_height=row.setter("height"))
+            for amt in d.candidates[:6]:
+                chip = Chip(text=format_inr(amt), accent=T.BRAND)
+                chip.bind(on_release=lambda _c, v=amt: self._use_amount(v))
+                row.add_widget(chip)
+            b.add_widget(row)
         b.add_widget(muted("Paid to"))
         b.add_widget(detached(self.payee))
         info = []
@@ -222,6 +232,9 @@ class ReceiptSheet(BottomSheet):
 
     def _pick(self, chip):
         self.selected = chip.value if chip.state == "down" else None
+
+    def _use_amount(self, value):
+        self.amount.text = f"{value:.2f}"
 
     def _toggle_raw(self):
         self.show_raw = not self.show_raw

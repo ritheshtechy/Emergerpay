@@ -23,6 +23,9 @@ _AMOUNT = re.compile(r"(?:₹|\brs\.?|\binr\b|=)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})
 _AMOUNT_LINE = re.compile(
     r"^\s*(?:₹|rs\.?|inr|[fFzZ%*=€&?Rt])?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:/-|[>✓✔.]|only)?\s*$", re.I)
 _TIME = re.compile(r"\b\d{1,2}:\d{2}\b")
+_KEYWORD_AMOUNT = re.compile(
+    r"\b(?:amount|amt|total|paid|sent|debited|transferred)\b(?:\s+(?:paid|sent|of|is|debited))?\s*[:\-]?\s*"
+    r"(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?![\d:/])", re.I)
 # The phone's clock at the top of a full-screen screenshot ("9:44", "9:44 5G"), not a receipt time.
 _STATUS_CLOCK = re.compile(r"^\s*\d{1,2}:\d{2}(?!\s*[ap]\.?m)\b", re.I)
 _REF_LABELS = re.compile(
@@ -70,7 +73,8 @@ class ReceiptData:
     status: str = "unknown"          # "success", "failed", "pending" or "unknown"
     app: str = ""                    # "Google Pay", "PhonePe", ...
     raw_text: str = ""
-    amount_from: str = ""            # "size" (tallest number), "symbol" (₹/Rs) or "line"
+    amount_from: str = ""            # "size" (tallest number) or "text" (text rules)
+    candidates: list[Decimal] = field(default_factory=list)   # other amounts seen, best first
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -164,7 +168,16 @@ def _find_amount(lines: list[str]) -> Decimal | None:
             amt = _to_amount(m.group(1))
             if amt is not None:
                 return amt
-    # 2. A line that is just an amount with a misread "₹" in front (F1, Z 250, %40...).
+    # 2. A number right after a word like "Amount", "Paid", "Total" ("Amount paid 75").
+    for ln in lines:
+        if _FROM.search(ln) or re.search(r"balance", ln, re.I):
+            continue
+        m = _KEYWORD_AMOUNT.search(ln)
+        if m and len(m.group(1).replace(",", "").split(".")[0]) <= 7:
+            amt = _to_amount(m.group(1))
+            if amt is not None:
+                return amt
+    # 3. A line that is just an amount with a misread "₹" in front (F1, Z 250, %40...).
     for ln in lines:
         m = _AMOUNT_LINE.match(ln)
         if m and re.match(r"^\s*[^\d\s]", ln) and not _TWELVE.search(ln) \
@@ -172,7 +185,7 @@ def _find_amount(lines: list[str]) -> Decimal | None:
             amt = _to_amount(m.group(1))
             if amt is not None:
                 return amt
-    # 3. A line holding only a number (OCR dropped the ₹ sign). Skip the phone's
+    # 4. A line holding only a number (OCR dropped the ₹ sign). Skip the phone's
     #    status bar (battery %, signal) at the top of a full-screen screenshot.
     status_bar = {i for i, ln in enumerate(lines[:3]) if _STATUS_CLOCK.match(ln)}
     for i, ln in enumerate(lines):
@@ -268,6 +281,50 @@ def _find_app(text: str) -> str:
     return ""
 
 
+_NUM_TOKEN = re.compile(
+    r"(?<![\w.:/\-])(₹|rs\.?\s?|inr\s?|[FfZz%*=€&?])?\s?(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)"
+    r"(?![\d:/\-]|\.\d)", re.I)
+_DATE_WORDS = re.compile(rf"\b(?:{_MONTHS})[a-z]*\b|\d{{1,2}}[/\-.]\d{{1,2}}[/\-.]\d{{2,4}}", re.I)
+
+
+def amount_candidates(text: str, layout: str = "") -> list[Decimal]:
+    """Every number on the receipt that could be the amount, most likely first.
+
+    Leaves out UPI references, phone/account numbers, times, dates and years.
+    Ordered by text size when the layout is known (the amount is the biggest
+    text), otherwise numbers written with a ₹-like sign come first.
+    """
+    heights: dict[str, int] = {}
+    for row in (layout or "").splitlines():
+        h_s, _, line = row.partition("\t")
+        if h_s.isdigit():
+            key = " ".join(line.split())
+            heights[key] = max(heights.get(key, 0), int(h_s))
+    found: dict[Decimal, tuple] = {}
+    lines = _clean_lines(text)
+    for idx, ln in enumerate(lines):
+        if _STATUS_CLOCK.match(ln) and idx < 3:
+            continue
+        dated = bool(_DATE_WORDS.search(ln))
+        for m in _NUM_TOKEN.finditer(ln):
+            prefix, num = m.group(1), m.group(2)
+            digits = num.replace(",", "").split(".")[0]
+            if len(digits) > 7 or (len(digits) == 4 and 2000 <= int(digits) <= 2099 and not prefix):
+                continue                       # references / phone numbers / years
+            if dated and not prefix:
+                continue                       # day numbers in a date line
+            if not prefix and idx < 4 and len(digits) <= 3 and any(
+                    _STATUS_CLOCK.match(x) for x in lines[:3]):
+                continue                       # battery % near the status-bar clock
+            amt = _to_amount(num)
+            if amt is None:
+                continue
+            rank = (-heights.get(ln, 0), 0 if prefix else 1, idx)
+            if amt not in found or rank < found[amt]:
+                found[amt] = rank
+    return [a for a, _ in sorted(found.items(), key=lambda kv: kv[1])][:8]
+
+
 def parse_receipt(text: str, layout: str = "") -> ReceiptData:
     """Best-effort extraction from receipt text (OCR output or shared text).
 
@@ -285,6 +342,9 @@ def parse_receipt(text: str, layout: str = "") -> ReceiptData:
         payee_name=name, payee_vpa=vpa, upi_ref=_find_ref(joined),
         when=parse_when(joined), status=_find_status(joined), app=_find_app(joined), raw_text=text or "",
     )
+    data.candidates = [a for a in amount_candidates(text, layout) if a != data.amount]
+    if not lines:
+        data.notes.append("No text could be read from this image. Is it a payment receipt?")
     if data.status == "failed":
         data.notes.append("This receipt looks like a failed payment.")
     elif data.status == "pending":
