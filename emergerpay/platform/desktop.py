@@ -45,6 +45,16 @@ class DesktopPlatform(Platform):
         UPISimulator(uri=uri, app_name=app.name if app else "UPI app", on_result=on_result).open()
         return True
 
+    def open_upi_app(self, app: UPIApp) -> bool:
+        log.info("Opening %s (simulated). Pay there, then come back to EMerger Pay.", app.name)
+        try:
+            from ..ui.widgets import toast
+
+            toast(f"{app.name} opened (simulated). Pay there, then come back.")
+        except Exception:  # pragma: no cover
+            pass
+        return True
+
     def pick_image(self, on_picked: Callable[[str | None], None]) -> None:
         from ..ui.widgets import FilePickerPopup
 

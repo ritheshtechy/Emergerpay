@@ -142,6 +142,14 @@ class AndroidPlatform(Platform):
         self.activity.startActivityForResult(intent, UPI_REQUEST)
         return True
 
+    def open_upi_app(self, app: UPIApp) -> bool:
+        intent = self.activity.getPackageManager().getLaunchIntentForPackage(app.android_package)
+        if intent is None:
+            return False
+        intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+        self.activity.startActivity(intent)
+        return True
+
     def open_url(self, url: str) -> None:
         intent = self._upi_intent(url)
         self.activity.startActivity(intent)

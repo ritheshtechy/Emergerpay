@@ -177,3 +177,13 @@ def test_permissions(plat):
 
 def test_dirs(plat):
     assert plat.data_dir().name == "emp_files" and plat.export_dir().name == "exports"
+
+
+def test_open_upi_app_normally(plat):
+    from emergerpay.core.upi_apps import BY_KEY
+
+    install(plat, ("com.phonepe.app", "PhonePe", "string"))
+    assert plat.open_upi_app(BY_KEY["phonepe"]) is True
+    started = plat.activity.lastStarted
+    assert started.action == "main" and started.pkg == "com.phonepe.app" and started.flags & 0x10000000
+    assert plat.open_upi_app(BY_KEY["gpay"]) is False      # not installed

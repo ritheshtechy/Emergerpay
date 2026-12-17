@@ -2,7 +2,7 @@ package android.content;
 import android.net.Uri; import android.os.*;
 public class Intent implements Parcelable {
   public static final String ACTION_VIEW="android.intent.action.VIEW", ACTION_GET_CONTENT="g", ACTION_SEND="s", EXTRA_STREAM="stream";
-  public static final int FLAG_GRANT_READ_URI_PERMISSION=1;
+  public static final int FLAG_GRANT_READ_URI_PERMISSION=1, FLAG_ACTIVITY_NEW_TASK=0x10000000;
   public String action, pkg, type; public Uri data; public Bundle extras; public int flags; public Object chooserOf; public ClipData clip;
   public Object streamExtra;
   public Intent(){} public Intent(String a){ action=a; }

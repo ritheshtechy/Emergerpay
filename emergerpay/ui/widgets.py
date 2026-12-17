@@ -263,6 +263,10 @@ Builder.load_string(r"""
     background: ''
     background_color: 0, 0, 0, 0
     overlay_color: 0, 0, 0, 0.45
+
+# The white sheet is drawn by this child panel: a ModalView paints its dimming
+# overlay after its own canvas.before, which greyed out the whole sheet.
+<SheetPanel>:
     canvas.before:
         Color:
             rgba: T.WHITE
@@ -366,8 +370,20 @@ def toast(text: str, duration: float = 2.6) -> None:
     Clock.schedule_once(lambda dt: Window.remove_widget(t), duration + 0.4)
 
 
+class SheetPanel(BoxLayout):
+    pass
+
+
 class BottomSheet(ModalView):
     content_height = NumericProperty(dp(300))
+
+    def add_widget(self, widget, *args, **kwargs):
+        # Wrap the content in a white panel (see <SheetPanel> above).
+        if not isinstance(widget, SheetPanel):
+            panel = SheetPanel()
+            panel.add_widget(widget)
+            widget = panel
+        return super().add_widget(widget, *args, **kwargs)
 
 
 def confirm_dialog(title: str, text: str, on_yes: Callable[[], None], yes: str = "OK",

@@ -764,6 +764,10 @@ class ConfirmScreen(BaseScreen):
         b.add_widget(chips)
         b.add_widget(muted("You'll enter your UPI PIN inside the UPI app. After paying, if you stay on the UPI "
                            "app's success screen, press [b]Back[/b] to return here and tag the expense."))
+        direct = AppButton(text="UPI app declines it? Pay directly in the UPI app",
+                           bg=(0, 0, 0, 0), fg=T.BRAND, font_size=T.FONT_SM)
+        direct.bind(on_release=lambda *_: a.open_pay_direct())
+        b.add_widget(direct)
         pay = AppButton(text=_("Pay with UPI app"))
 
         def go_pay(btn):
@@ -837,8 +841,18 @@ class ResultScreen(BaseScreen):
             b.add_widget(muted(f"UPI ref: {esc(p.upi_txn_id)}", halign="center"))
         if p.status is PaymentStatus.FAILED:
             if p.failure_reason:
-                b.add_widget(muted(p.failure_reason, halign="center"))
-            retry = AppButton(text=_("Retry"))
+                b.add_widget(muted(esc(p.failure_reason), halign="center"))
+            why = Card(bg=T.WARN_BG, border=T.WARN)
+            why.add_widget(txt("[b]Declined for security reasons or a limit?[/b]", color=T.WARN, size=T.FONT_SM))
+            why.add_widget(muted("UPI apps such as Google Pay and PhonePe often refuse payments started from "
+                                 "another app, especially to a person's UPI ID. No money was taken. Paying "
+                                 "inside the UPI app itself works, and you can still tag it here.",
+                                 color=T.WARN))
+            direct = AppButton(text="Pay directly in UPI app", bg=T.WARN)
+            direct.bind(on_release=lambda *_: a.open_pay_direct(p.id))
+            why.add_widget(direct)
+            b.add_widget(why)
+            retry = secondary(text=_("Retry"))
             retry.bind(on_release=lambda *_: a.retry_payment(p.id))
             b.add_widget(retry)
         elif p.status.is_open:
@@ -1004,6 +1018,7 @@ class DetailScreen(BaseScreen):
         if p.status.is_open:
             actions.append(("Update status", lambda: a.ask_status(p.id), None))
         if p.status is PaymentStatus.FAILED:
+            actions.append(("Pay directly in UPI app", lambda: a.open_pay_direct(p.id), None))
             actions.append((_("Retry"), lambda: a.retry_payment(p.id), None))
         if p.status.is_paid:
             actions.append(("Pay again", lambda: a.pay_saved_payee(p.payee_id, p.amount), None))

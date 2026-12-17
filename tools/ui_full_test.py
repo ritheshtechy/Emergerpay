@@ -411,10 +411,69 @@ def _():
     sim("failure")
 
 
-@step("failed result")
+@step("failed result explains and offers direct payment")
 def _():
     expect_text("Payment failed")
+    expect_text("Declined for security reasons")
+    shot("06b_failed")
+    tap("Pay directly in UPI app")
+
+
+@step("direct-pay sheet: pick app, copy, open", 1.8)
+def _():
+    expect_text("Pay directly in your UPI app")
+    expect_text("priya.s@oksbi")
+    shot("06c_direct")
+    tap("PhonePe")
+    n = payment_count()
+    tap("Copy UPI ID and open app")
+    assert payment_count() == n + 1
+    p = app.db.get_payment(app.flow.payment_id)
+    assert p.upi_app == "phonepe" and p.status.value == "pending"
+
+
+@step("back from UPI app -> asked if it went through", 0.8)
+def _():
+    screen_is("status_check")
+    tap("Yes, paid")
+
+
+@step("direct payment paid -> tag it")
+def _():
+    screen_is("result")
+    expect_text("Payment successful")
+    tap("Gifts & Donations") if find("Gifts & Donations") else (tap("More ..."), tap("Gifts & Donations"))
+
+
+@step("direct payment tagged")
+def _():
+    expect_text("Tagged as")
     tap("Done")
+
+
+@step("same QR again within 2 minutes -> duplicate warning")
+def _():
+    app.handle_qr_text(MERCHANT)
+    expect_text("Pay again?")
+    tap("Pay again")
+
+
+@step("confirm screen also offers direct payment")
+def _():
+    screen_is("amount")
+    keypad("30")
+    tap("Continue")
+    tap("UPI app declines it? Pay directly in the UPI app")
+    expect_text("Pay directly in your UPI app")
+    tap("Cancel")
+
+
+@step("back home after cancelling", 0.6)
+def _():
+    assert not modals()
+    back()
+    back()
+    screen_is("home")
 
 
 # ------------------------------------------------------------- history x3
@@ -447,8 +506,9 @@ def _():
 
 
 # ------------------------------------------------------- detail actions
-def open_detail_of(name):
-    p = next(p for p in app.db.list_payments() if (p.payee_name or "").startswith(name))
+def open_detail_of(name, status=None):
+    p = next(p for p in app.db.list_payments() if (p.payee_name or "").startswith(name)
+             and (status is None or p.status.value == status))
     app.open_detail(p.id)
     return p
 
@@ -511,7 +571,8 @@ def _():
 
 @step("detail of failed payment -> retry")
 def _():
-    open_detail_of("Priya")
+    open_detail_of("Priya", "failed")
+    expect_text("Pay directly in UPI app")
     tap("Retry")
     screen_is("confirm")
     back()

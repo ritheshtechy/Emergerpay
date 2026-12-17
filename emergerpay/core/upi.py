@@ -244,39 +244,29 @@ def _enc(v: str) -> str:
     return quote(v, safe="@.-_")
 
 
-def build_intent_uri(payload: UPIPayload, amount: Decimal | str, note: str = "",
-                     our_tr: str = "") -> tuple[str, str]:
-    """Build the deep link for a payment; returns ``(uri, tr_sent)``.
+def build_intent_uri(payload: UPIPayload, amount: Decimal | str) -> tuple[str, str]:
+    """Build the deep link handed to the UPI app; returns ``(uri, tr_sent)``.
 
-    * Person-to-person: only ``pa, pn, am, cu, tn``. Several UPI apps refuse
-      P2P intents that carry merchant fields such as ``tr`` or ``mc``.
-    * Merchant QR: every original parameter goes through byte-for-byte. The
-      merchant's own ``tr`` (their order id) is kept and ours is added only
-      when the QR has none. A signed QR (``sign=``) gets nothing added except
-      the amount, and only when the QR has no amount of its own.
+    A scanned QR is sent exactly as scanned, byte for byte. The only change
+    is adding ``am`` when the QR has no amount. UPI apps (Google Pay's "limit
+    exceeded", PhonePe's "declined for security reasons") reject payment
+    links that a third-party app has altered, so no reference, note or
+    currency is added, and signatures and merchant fields stay intact.
+
+    Without a scanned QR (a saved payee) the link has only the payee,
+    the merchant code if any, the amount and the currency.
     """
     amt = f"{parse_amount(amount):.2f}"
-    note = clean_note(note)
-    if not payload.is_merchant:
-        params = [("pa", payload.pa), ("pn", payload.pn or payload.pa), ("am", amt), ("cu", "INR")]
-        if note:
-            params.append(("tn", note))
-        return "upi://pay?" + "&".join(f"{k}={_enc(v)}" for k, v in params), ""
-
     segs = _raw_segments(payload.raw)
-    if not segs:
-        segs = [("pa", _enc(payload.pa)), ("pn", _enc(payload.pn or payload.pa)), ("mc", _enc(payload.mc))]
-    low = {k.lower(): v for k, v in segs}
-    signed = "sign" in low
-    if not low.get("am"):
-        segs = [(k, v) for k, v in segs if k.lower() != "am"] + [("am", amt)]
-    if not signed:
-        if "cu" not in low:
-            segs.append(("cu", "INR"))
-        if note and not low.get("tn"):
-            segs = [(k, v) for k, v in segs if k.lower() != "tn"] + [("tn", _enc(note))]
-        if not low.get("tr") and our_tr:
-            segs = [(k, v) for k, v in segs if k.lower() != "tr"] + [("tr", our_tr)]
+    if segs:
+        low = {k.lower(): v for k, v in segs}
+        if not low.get("am"):
+            segs = [(k, v) for k, v in segs if k.lower() != "am"] + [("am", amt)]
+    else:
+        segs = [("pa", _enc(payload.pa)), ("pn", _enc(payload.pn or payload.pa))]
+        if payload.is_merchant:
+            segs.append(("mc", _enc(payload.mc)))
+        segs += [("am", amt), ("cu", "INR")]
     tr_sent = unquote(next((v for k, v in segs if k.lower() == "tr"), ""))
     return "upi://pay?" + "&".join(f"{k}={v}" for k, v in segs), tr_sent
 

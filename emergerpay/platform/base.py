@@ -30,6 +30,10 @@ class Platform:
         """Launch the UPI app. Return False if no UPI app can handle it."""
         raise NotImplementedError
 
+    def open_upi_app(self, app: UPIApp) -> bool:
+        """Open a UPI app normally (its home screen), not as a payment hand-off."""
+        return False
+
     def open_url(self, url: str) -> None:
         import webbrowser
 

@@ -22,8 +22,8 @@ def test_happy_path_categorize(svc, db):
     intent = svc.create_pending(scan.payload, "20", "chai", upi_app="gpay")
     # Pending record exists BEFORE launching the UPI app (FR-11)
     assert db.get_payment(intent.payment.id).status is S.PENDING
-    assert f"tr={intent.payment.tr_ref}" in intent.uri
-    res = svc.handle_upi_result(intent.payment.id, OK + f"&txnRef={intent.payment.tr_ref}")
+    assert intent.uri == MERCHANT_QR + "&am=20.00"    # QR sent unchanged; our ref stays in our ledger
+    res = svc.handle_upi_result(intent.payment.id, OK)
     assert res.next_step is NextStep.CATEGORIZE
     p = db.get_payment(intent.payment.id)
     assert p.status is S.PAID_UNVERIFIED and p.upi_txn_id == "AXI123" and p.resolved_at

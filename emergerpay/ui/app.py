@@ -107,6 +107,7 @@ class Flow:
     amount_warnings: list = field(default_factory=list)
     payment_id: int | None = None
     awaiting_upi: bool = False
+    paying_directly: bool = False   # user went to pay inside the UPI app themselves
 
 
 class EMergerPayApp(App):
@@ -334,6 +335,57 @@ class EMergerPayApp(App):
             self.ask_status(f.payment_id)
         else:
             self.show_result(f.payment_id, categorize=res.next_step is NextStep.CATEGORIZE)
+
+    # ------------------------------------------------- pay directly (fallback)
+    def open_pay_direct(self, payment_id: int | None = None) -> None:
+        """Offer 'Pay directly in your UPI app' for the current flow or a failed payment."""
+        if payment_id is not None:
+            old = self.db.get_payment(payment_id)
+            if not old:
+                return
+            payload = self.svc.retry_payload(old)
+            self.flow = Flow(scan=ScanResult(payload=payload, payee=self.db.get_payee(old.payee_id)),
+                             amount_text=f"{old.amount:.2f}", note=old.note,
+                             upi_app=old.upi_app or self.db.get_setting("preferred_upi_app", "") or "")
+        if self.flow.scan is None:
+            return
+        from .pay_direct import PayDirectSheet
+
+        PayDirectSheet().open()
+
+    def pay_directly(self, upi_app) -> None:
+        """Record a pending payment, copy the UPI ID and open the UPI app normally."""
+        from kivy.core.clipboard import Clipboard
+
+        f = self.flow
+        if f.awaiting_upi or f.scan is None:
+            return
+        try:
+            intent = self.svc.create_pending(f.scan.payload, f.amount_text, f.note, upi_app=upi_app.key)
+        except ValueError as e:
+            toast(str(e))
+            return
+        f.payment_id = intent.payment.id
+        try:
+            Clipboard.copy(f.scan.payload.pa)
+        except Exception:
+            log.info("clipboard unavailable")
+        if not self.platform.open_upi_app(upi_app):
+            self.svc.user_answer(intent.payment.id, "failed")
+            toast(f"Couldn't open {upi_app.name}.")
+            return
+        f.paying_directly = True
+        self.sync_soon()
+        if self.platform.name != "android":
+            # No real app switch on desktop: ask straight away.
+            Clock.schedule_once(lambda dt: self._back_from_direct_payment(), 1.0)
+
+    def _back_from_direct_payment(self) -> None:
+        f = self.flow
+        if not f.paying_directly or f.payment_id is None:
+            return
+        f.paying_directly = False
+        self.ask_status(f.payment_id)
 
     def ask_status(self, payment_id: int) -> None:
         self.flow.payment_id = payment_id
@@ -603,7 +655,10 @@ class EMergerPayApp(App):
         away = time.time() - (self._paused_at or time.time())
         if self.lock.enabled and away > LOCK_AFTER_SECONDS and not self.flow.awaiting_upi:
             self.show_lock()
-        if self.flow.awaiting_upi:
+        if self.flow.paying_directly:
+            # Back from paying inside the UPI app: ask how it went.
+            Clock.schedule_once(lambda dt: self._back_from_direct_payment(), 0.5)
+        elif self.flow.awaiting_upi:
             # Android normally delivers onActivityResult before onResume. If
             # nothing arrives (some apps, or iOS), fall back to asking the user.
             Clock.schedule_once(self._resume_without_result, 2.0)

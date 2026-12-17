@@ -5,7 +5,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from emergerpay.core.storage import Storage
 from emergerpay.core.upi import build_intent_uri, parse_upi_qr
-from tests.conftest import MERCHANT_QR, PERSON_QR
+from tests.conftest import MERCHANT_QR, PERSON_QR  # noqa: F401
 
 SIGNED_QR = ("upi://pay?ver=01&mode=02&pa=shop.biz@ybl&pn=Shop%20Biz&tr=ORD123&mc=5411"
              "&mid=M1&msid=S1&mtid=T1&orgid=180001&sign=MEUCIQC+a/b=")
@@ -15,32 +15,40 @@ def q(uri):
     return dict(parse_qsl(urlsplit(uri).query, keep_blank_values=True))
 
 
-def test_p2p_sends_only_basic_fields():
-    uri, tr = build_intent_uri(parse_upi_qr(PERSON_QR), "100", "dinner", our_tr="EMP1")
-    assert q(uri) == {"pa": "priya.s@oksbi", "pn": "Priya", "am": "100.00", "cu": "INR", "tn": "dinner"}
+def test_person_qr_sent_as_scanned_plus_amount():
+    # Google Pay personal QRs carry extra fields (aid, mode...) that must survive.
+    qr = "upi://pay?pa=priya.s@oksbi&pn=Priya%20S&aid=uGICAgID+x/Y=&mode=02"
+    uri, tr = build_intent_uri(parse_upi_qr(qr), "100")
+    assert uri == qr + "&am=100.00"
     assert tr == ""
 
 
-def test_merchant_without_tr_gets_ours():
-    uri, tr = build_intent_uri(parse_upi_qr(MERCHANT_QR), Decimal("20"), "chai", our_tr="EMP1")
-    d = q(uri)
-    assert d["tr"] == "EMP1" == tr and d["mc"] == "5814" and d["am"] == "20.00" and d["tn"] == "chai"
+def test_merchant_qr_gets_no_reference_note_or_currency_added():
+    uri, tr = build_intent_uri(parse_upi_qr(MERCHANT_QR), Decimal("20"))
+    assert uri == MERCHANT_QR + "&am=20.00"
+    assert tr == ""
 
 
 def test_signed_qr_passes_through_byte_for_byte():
-    uri, tr = build_intent_uri(parse_upi_qr(SIGNED_QR), "75", "my note", our_tr="EMP1")
-    original_query = urlsplit(SIGNED_QR).query
-    assert uri == f"upi://pay?{original_query}&am=75.00"   # nothing else added or changed
-    assert "sign=MEUCIQC+a/b=" in uri                       # '+' not turned into a space
-    assert tr == "ORD123"                                   # merchant's own order id kept
+    uri, tr = build_intent_uri(parse_upi_qr(SIGNED_QR), "75")
+    assert uri == SIGNED_QR + "&am=75.00"
+    assert "sign=MEUCIQC+a/b=" in uri            # '+' not turned into a space
+    assert tr == "ORD123"                        # merchant's own order id kept
 
 
-def test_unsigned_merchant_keeps_its_tr_and_extras():
+def test_qr_with_amount_is_not_changed_at_all():
     qr = "upi://pay?pa=cafe@okicici&pn=Cafe&mc=5812&tr=BILL-9&am=150&tn=Table%204&purpose=00"
-    uri, tr = build_intent_uri(parse_upi_qr(qr), "150", "ignored", our_tr="EMP1")
-    d = q(uri)
-    assert tr == "BILL-9" and d["tr"] == "BILL-9" and d["tn"] == "Table 4" and d["purpose"] == "00"
-    assert d["am"] == "150"
+    uri, tr = build_intent_uri(parse_upi_qr(qr), "150")
+    assert uri == qr and tr == "BILL-9"
+
+
+def test_saved_payee_without_qr_gets_minimal_link():
+    from emergerpay.core.upi import UPIPayload
+
+    uri, tr = build_intent_uri(UPIPayload(pa="a.b@okaxis", pn="A B"), "10")
+    assert q(uri) == {"pa": "a.b@okaxis", "pn": "A B", "am": "10.00", "cu": "INR"} and tr == ""
+    uri, _ = build_intent_uri(UPIPayload(pa="shop@ybl", pn="Shop", mc="5411"), "10")
+    assert q(uri)["mc"] == "5411"
 
 
 def test_service_records_sent_tr_and_matches_response(svc, db):

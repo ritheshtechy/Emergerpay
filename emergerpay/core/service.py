@@ -126,7 +126,7 @@ class PaymentService:
         payee = self.db.upsert_payee(payload.pa, payload.pn, payload.mc)
         note = clean_note(note) or payload.tn
         tr_ref = new_tr_ref()
-        uri, sent_tr = build_intent_uri(payload, amt, note, our_tr=tr_ref)
+        uri, sent_tr = build_intent_uri(payload, amt)
         payment = self.db.create_payment(Payment(
             id=None, payee_id=payee.id, amount=amt, tr_ref=tr_ref, note=note,  # type: ignore[arg-type]
             upi_app=upi_app, raw_qr_hash=payload.raw_hash, initiated_at=self.now(),
