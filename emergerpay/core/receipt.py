@@ -16,9 +16,15 @@ from decimal import Decimal
 from .upi import VPA_RE, parse_amount
 
 _VPA_ANY = re.compile(r"[A-Za-z0-9][A-Za-z0-9.\-_]{1,255}@[A-Za-z][A-Za-z0-9.\-]{1,63}")
-_AMOUNT = re.compile(r"(?:₹|rs\.?|inr|=|\u20b9)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.I)
-# OCR often misreads the large "₹" as F, Z, %, * or =.
-_BARE_AMOUNT_LINE = re.compile(r"^\s*(?:₹|rs\.?|inr|=|\*|z|f|%|2(?=\s))?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*$", re.I)
+# "rs"/"inr" only as whole words ("Transfers 2" is not Rs 2).
+_AMOUNT = re.compile(r"(?:₹|\brs\.?|\binr\b|=)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.I)
+# A line that is just an amount, allowing OCR misreads of the big "₹" (F, Z, %, *, =, €, &, ?, R, t)
+# and a trailing tick/arrow.
+_AMOUNT_LINE = re.compile(
+    r"^\s*(?:₹|rs\.?|inr|[fFzZ%*=€&?Rt])?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:/-|[>✓✔.]|only)?\s*$", re.I)
+_TIME = re.compile(r"\b\d{1,2}:\d{2}\b")
+# The phone's clock at the top of a full-screen screenshot ("9:44", "9:44 5G"), not a receipt time.
+_STATUS_CLOCK = re.compile(r"^\s*\d{1,2}:\d{2}(?!\s*[ap]\.?m)\b", re.I)
 _REF_LABELS = re.compile(
     r"(?:upi\s*(?:transaction|txn|ref(?:erence)?)\s*(?:id|no\.?|number)?|utr(?:\s*no\.?)?|"
     r"upi\s*ref\s*no\.?|reference\s*(?:id|no\.?)|rrn)\s*[:\-]?\s*([0-9]{10,16})", re.I)
@@ -64,6 +70,7 @@ class ReceiptData:
     status: str = "unknown"          # "success", "failed", "pending" or "unknown"
     app: str = ""                    # "Google Pay", "PhonePe", ...
     raw_text: str = ""
+    amount_from: str = ""            # "size" (tallest number), "symbol" (₹/Rs) or "line"
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -120,6 +127,33 @@ def parse_when(text: str) -> datetime | None:
     return None
 
 
+def _amount_from_layout(layout: str) -> Decimal | None:
+    """The tallest amount-like line: on every UPI receipt the amount is the biggest text."""
+    best: tuple[int, Decimal] | None = None
+    heights = []
+    for row in (layout or "").splitlines():
+        h_s, _, line = row.partition("\t")
+        try:
+            h = int(h_s)
+        except ValueError:
+            continue
+        heights.append(h)
+        line = line.strip()
+        if not line or _TIME.search(line) or _TWELVE.search(line):
+            continue
+        m = _AMOUNT_LINE.match(line)
+        if not m or len(m.group(1).replace(",", "").split(".")[0]) > 7:
+            continue
+        amt = _to_amount(m.group(1))
+        if amt is not None and (best is None or h > best[0]):
+            best = (h, amt)
+    if best is None or not heights:
+        return None
+    # Only trust it if it really stands out (bigger than ordinary text).
+    typical = sorted(heights)[len(heights) // 2]
+    return best[1] if best[0] >= typical * 1.4 else None
+
+
 def _find_amount(lines: list[str]) -> Decimal | None:
     # 1. An amount written with a currency sign.
     for ln in lines:
@@ -130,9 +164,21 @@ def _find_amount(lines: list[str]) -> Decimal | None:
             amt = _to_amount(m.group(1))
             if amt is not None:
                 return amt
-    # 2. A line holding only a number (OCR often drops or misreads the ₹ sign).
+    # 2. A line that is just an amount with a misread "₹" in front (F1, Z 250, %40...).
     for ln in lines:
-        m = _BARE_AMOUNT_LINE.match(ln)
+        m = _AMOUNT_LINE.match(ln)
+        if m and re.match(r"^\s*[^\d\s]", ln) and not _TWELVE.search(ln) \
+                and len(m.group(1).replace(",", "").split(".")[0]) <= 7:
+            amt = _to_amount(m.group(1))
+            if amt is not None:
+                return amt
+    # 3. A line holding only a number (OCR dropped the ₹ sign). Skip the phone's
+    #    status bar (battery %, signal) at the top of a full-screen screenshot.
+    status_bar = {i for i, ln in enumerate(lines[:3]) if _STATUS_CLOCK.match(ln)}
+    for i, ln in enumerate(lines):
+        m = _AMOUNT_LINE.match(ln)
+        if m and status_bar and i <= max(status_bar) + 2 and len(m.group(1)) <= 3:
+            continue   # battery % / signal next to the status-bar clock
         if m and not _TWELVE.search(ln) and len(m.group(1).replace(",", "").split(".")[0]) <= 7:
             amt = _to_amount(m.group(1))
             if amt is not None:
@@ -222,13 +268,21 @@ def _find_app(text: str) -> str:
     return ""
 
 
-def parse_receipt(text: str) -> ReceiptData:
-    """Best-effort extraction from receipt text (OCR output or shared text)."""
+def parse_receipt(text: str, layout: str = "") -> ReceiptData:
+    """Best-effort extraction from receipt text (OCR output or shared text).
+
+    layout (from the phone's text reader) has "height<TAB>line" rows; when
+    present the amount is taken from the tallest number on the screenshot.
+    """
     lines = _clean_lines(text)
     joined = "\n".join(lines)
     name, vpa = _find_payee(lines)
+    amount, source = _amount_from_layout(layout), "size"
+    if amount is None:
+        amount, source = _find_amount(lines), "text"
     data = ReceiptData(
-        amount=_find_amount(lines), payee_name=name, payee_vpa=vpa, upi_ref=_find_ref(joined),
+        amount=amount, amount_from=source if amount is not None else "",
+        payee_name=name, payee_vpa=vpa, upi_ref=_find_ref(joined),
         when=parse_when(joined), status=_find_status(joined), app=_find_app(joined), raw_text=text or "",
     )
     if data.status == "failed":

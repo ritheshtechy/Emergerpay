@@ -159,14 +159,15 @@ class AndroidPlatform(Platform):
         if item is not None and self._share_handler is not None:
             _main(self._share_handler, item)
 
-    def _ocr_finished(self, callback, on_done, text: str, error: str) -> None:
+    def _ocr_finished(self, callback, on_done, text: str, error: str, layout: str) -> None:
         self._ocr_pending.discard(callback)
-        on_done(text, error)
+        on_done(text, error, layout)
 
-    def read_text(self, path: str, on_done: Callable[[str, str], None]) -> None:
+    def read_text(self, path: str, on_done: Callable[[str, str, str], None]) -> None:
         """Read the text in a screenshot with Google ML Kit, on the phone.
 
-        on_done(text, error) is called on the UI thread. ML Kit runs in the
+        on_done(text, error, layout) is called on the UI thread; layout has one
+        "height<TAB>text" line per text line (the amount is the tallest number). ML Kit runs in the
         background itself; we start it from the UI thread because a Python
         background thread can't see classes packaged in the app on Android
         (that made every screenshot come back empty).
@@ -180,12 +181,12 @@ class AndroidPlatform(Platform):
             # "app": the app's class loader (on Android the system one can't see our classes).
             __javacontext__ = platform.java_context
 
-            @java_method("(Ljava/lang/String;Ljava/lang/String;)V")
-            def onResult(self, text, error):
-                text, error = jstr(text), jstr(error)
+            @java_method("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")
+            def onResult(self, text, layout, error):
+                text, layout, error = jstr(text), jstr(layout), jstr(error)
                 # Release this callback only after the call returns: dropping the
                 # last reference while Java is still inside onResult crashes.
-                _main(platform._ocr_finished, self, on_done, text, error)
+                _main(platform._ocr_finished, self, on_done, text, error, layout)
 
         done = _Done()
         self._ocr_pending.add(done)   # keep the callback alive until ML Kit answers
@@ -194,7 +195,7 @@ class AndroidPlatform(Platform):
         except Exception as e:
             self._ocr_pending.discard(done)
             log.exception("could not start reading the screenshot")
-            _main(on_done, "", f"{type(e).__name__}: {e}")
+            _main(on_done, "", f"{type(e).__name__}: {e}", "")
 
     def is_device_compromised(self) -> bool:
         Build = self.autoclass("android.os.Build")

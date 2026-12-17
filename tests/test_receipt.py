@@ -181,3 +181,33 @@ def test_rupee_sign_misread_by_ocr():
     assert r.amount == Decimal("1.00") and r.payee_name == "Asma briyani king"
     r = parse_receipt("Completed\nZ 250\nTo: RAJU TEA STALL")
     assert r.amount == Decimal("250.00") and r.payee_name == "Raju Tea Stall"
+
+
+def test_amount_is_the_tallest_number_on_the_screenshot():
+    # The ₹ sign was dropped and many other numbers are on screen; the amount is the biggest text.
+    text = "9:44\n70\nPaid to\nAsma briyani king\n4321\n150\nUPI transaction ID\n634512345678"
+    layout = "\n".join(["20\t9:44", "20\t70", "28\tPaid to", "34\tAsma briyani king", "24\t4321",
+                        "96\t150", "24\tUPI transaction ID", "26\t634512345678"])
+    r = parse_receipt(text, layout)
+    assert r.amount == Decimal("150.00") and r.amount_from == "size"
+
+
+def test_tallest_line_needs_to_stand_out():
+    layout = "30\t9:44\n30\t82\n30\tPaid to\n30\tShop\n30\t₹45"
+    r = parse_receipt("9:44\n82\nPaid to\nShop\n₹45", layout)
+    assert r.amount == Decimal("45.00") and r.amount_from == "text"    # all the same size: use text rules
+
+
+def test_status_bar_numbers_ignored_without_layout():
+    r = parse_receipt("9:44 5G\n70\nCompleted\nTo Priya S\n1,200\nUPI transaction ID: 634500001111")
+    assert r.amount == Decimal("1200.00")
+
+
+def test_rs_inside_a_word_is_not_an_amount():
+    r = parse_receipt("Transfers 2\nPaid to\nCafe\n₹60")
+    assert r.amount == Decimal("60.00")
+
+
+def test_amount_with_tick_or_arrow():
+    assert parse_receipt("Paid to\nCafe\n₹99 ✓").amount == Decimal("99.00")
+    assert parse_receipt("Paid to\nCafe\nZ 250 >").amount == Decimal("250.00")

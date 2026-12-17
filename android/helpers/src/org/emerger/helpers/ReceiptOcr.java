@@ -27,7 +27,11 @@ public class ReceiptOcr {
      * String argument of a Python-implemented callback. Empty string = none.
      */
     public interface Callback {
-        void onResult(String text, String error);
+        /**
+         * text: everything read; layout: one line per text line, "height<TAB>text"
+         * (the amount is the tallest number on a receipt); error: why it failed.
+         */
+        void onResult(String text, String layout, String error);
     }
 
     public static void read(Context ctx, String path, final Callback cb) {
@@ -37,7 +41,7 @@ public class ReceiptOcr {
             image = InputImage.fromFilePath(ctx, Uri.fromFile(new File(path)));
             recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         } catch (Throwable e) {
-            cb.onResult("", String.valueOf(e));
+            cb.onResult("", "", String.valueOf(e));
             return;
         }
         recognizer.process(image)
@@ -46,14 +50,23 @@ public class ReceiptOcr {
                     public void onSuccess(Text result) {
                         recognizer.close();
                         String text = result.getText();
-                        cb.onResult(text == null ? "" : text, "");
+                        StringBuilder layout = new StringBuilder();
+                        for (Text.TextBlock block : result.getTextBlocks()) {
+                            for (Text.Line line : block.getLines()) {
+                                android.graphics.Rect box = line.getBoundingBox();
+                                int height = box == null ? 0 : box.height();
+                                layout.append(height).append('\t')
+                                      .append(line.getText().replace('\n', ' ')).append('\n');
+                            }
+                        }
+                        cb.onResult(text == null ? "" : text, layout.toString(), "");
                     }
                 })
                 .addOnFailureListener(new OnFailureListener() {
                     @Override
                     public void onFailure(Exception e) {
                         recognizer.close();
-                        cb.onResult("", String.valueOf(e));
+                        cb.onResult("", "", String.valueOf(e));
                     }
                 });
     }

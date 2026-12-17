@@ -190,9 +190,9 @@ def fake_read_text(path, on_done):
     """ML Kit exists only on the phone: answer later (like ML Kit) with the receipt we drew."""
     kind = os.path.basename(path).split("__")[0]
     if kind == "broken":
-        Clock.schedule_once(lambda dt: on_done("", "MlKitException: Waiting for the text model"), 0.1)
+        Clock.schedule_once(lambda dt: on_done("", "MlKitException: Waiting for the text model", ""), 0.1)
     else:
-        Clock.schedule_once(lambda dt: on_done(OCR_TEXT.get(kind, ""), ""), 0.1)
+        Clock.schedule_once(lambda dt: on_done(OCR_TEXT.get(kind, ""), "", ""), 0.1)
 
 
 OCR_TEXT = {

@@ -93,20 +93,20 @@ class ImportScreen(BaseScreen):
         if image_path:
             app().platform.read_text(image_path, self._read_done)
         else:
-            self._read_done("", "")
+            self._read_done("", "", "")
 
     def on_picked(self, path):
         if path:
             self.load(path, "")
 
-    def _read_done(self, ocr_text: str, error: str = "") -> None:
+    def _read_done(self, ocr_text: str, error: str = "", layout: str = "") -> None:
         self.reading = False
         a = app()
         if error:
             # Keep the reason so the user can send it (Settings > Error log).
             a.crash_guard.record(f"Reading the receipt screenshot failed: {error}")
         text = "\n".join(t for t in (self.shared_text, ocr_text) if t)
-        data = parse_receipt(text)
+        data = parse_receipt(text, layout)
         if error and not data.usable:
             data.notes.append("Couldn't read this screenshot. Please enter the amount and who you paid.")
         if hasattr(self, "status"):

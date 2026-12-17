@@ -39,9 +39,9 @@ class Platform:
         """The receipt shared when the app was opened from the Share menu, if any."""
         return None
 
-    def read_text(self, path: str, on_done: Callable[[str, str], None]) -> None:
-        """Read the text in an image; calls on_done(text, error) on the UI thread."""
-        on_done("", "Reading screenshots isn't available on this device")
+    def read_text(self, path: str, on_done: Callable[[str, str, str], None]) -> None:
+        """Read the text in an image; calls on_done(text, error, layout) on the UI thread."""
+        on_done("", "Reading screenshots isn't available on this device", "")
 
     # ---- security ------------------------------------------------------
     def is_device_compromised(self) -> bool:

@@ -49,7 +49,7 @@ class DesktopPlatform(Platform):
                     text, err = pytesseract.image_to_string(img), ""
             except Exception as e:
                 text, err = "", f"{type(e).__name__}: {e}"
-            Clock.schedule_once(lambda dt: on_done(text, err), 0)
+            Clock.schedule_once(lambda dt: on_done(text, err, ""), 0)
 
         threading.Thread(target=work, daemon=True).start()
 

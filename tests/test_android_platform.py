@@ -135,7 +135,7 @@ def test_read_text_with_ml_kit_callback(plat, tmp_path):
     ocr.nextText = "Paid to\nAsma briyani king\n₹1"
     ocr.nextError = None
     got = []
-    plat.read_text(str(tmp_path / "r.png"), lambda text, err: got.append((text, err)))
+    plat.read_text(str(tmp_path / "r.png"), lambda text, err, layout: got.append((text, err)))
     assert got == [("Paid to\nAsma briyani king\n₹1", "")]
     assert ocr.lastPath.endswith("r.png")
     assert not plat._ocr_pending                     # callback released after use
@@ -145,6 +145,15 @@ def test_read_text_reports_ml_kit_error(plat, tmp_path):
     ocr = plat.J("org.emerger.helpers.ReceiptOcr")
     ocr.nextError = "MlKitException: model not available"
     got = []
-    plat.read_text(str(tmp_path / "r.png"), lambda text, err: got.append((text, err)))
+    plat.read_text(str(tmp_path / "r.png"), lambda text, err, layout: got.append((text, err)))
     ocr.nextError = None
     assert got == [("", "MlKitException: model not available")]
+
+
+def test_read_text_passes_line_heights(plat, tmp_path):
+    ocr = plat.J("org.emerger.helpers.ReceiptOcr")
+    ocr.nextText, ocr.nextLayout, ocr.nextError = "Paid to\nCafe\n150", "28\tPaid to\n30\tCafe\n96\t150\n", None
+    got = []
+    plat.read_text(str(tmp_path / "r.png"), lambda *a: got.append(a))
+    ocr.nextLayout = ""
+    assert got == [("Paid to\nCafe\n150", "", "28\tPaid to\n30\tCafe\n96\t150\n")]
