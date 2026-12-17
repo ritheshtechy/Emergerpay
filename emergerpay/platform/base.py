@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -9,6 +10,14 @@ from ..core.upi_apps import UPIApp
 
 # callback(response_string_or_None, cancelled_without_data)
 UPIResultCallback = Callable[[str | None, bool], None]
+
+
+@dataclass
+class SharedItem:
+    """A receipt shared to EMerger Pay from another app."""
+
+    image_path: str | None = None
+    text: str = ""
 
 
 class Platform:
@@ -45,6 +54,17 @@ class Platform:
 
     def pick_image(self, on_picked: Callable[[str | None], None]) -> None:
         raise NotImplementedError
+
+    def set_share_handler(self, handler) -> None:
+        """handler(SharedItem) is called for receipts shared while the app is open."""
+
+    def take_shared(self) -> SharedItem | None:
+        """The receipt shared when the app was opened from the Share menu, if any."""
+        return None
+
+    def ocr_image(self, path: str) -> str:
+        """Text in an image (blocking; run off the UI thread). "" if it can't be read."""
+        return ""
 
     def set_torch(self, on: bool, camera_widget=None) -> bool:
         return False

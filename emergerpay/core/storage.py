@@ -365,6 +365,12 @@ class Storage:
         rows = self._q(self._PAYMENT_SELECT + " WHERE p.id=?", (payment_id,))
         return self._payment(rows[0]) if rows else None
 
+    def find_payment_by_txn(self, upi_txn_id: str) -> Payment | None:
+        if not upi_txn_id:
+            return None
+        rows = self._q(self._PAYMENT_SELECT + " WHERE p.upi_txn_id=? LIMIT 1", (upi_txn_id,))
+        return self._payment(rows[0]) if rows else None
+
     def get_payment_by_ref(self, tr_ref: str) -> Payment | None:
         rows = self._q(self._PAYMENT_SELECT + " WHERE p.tr_ref=?", (tr_ref,))
         return self._payment(rows[0]) if rows else None

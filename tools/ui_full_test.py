@@ -797,6 +797,136 @@ def _():
     assert app.db.get_setting("language") == "en"
 
 
+# ------------------------------------------- receipts shared from any app
+RECEIPT_TEXT = """Transaction Successful
+08:41 pm on 17 Dec 2026
+Paid to
+Asma briyani king
+Q338515422@ybl
+₹1
+UTR: 634512345678
+Share Receipt"""
+
+
+def receipt_png():
+    from PIL import Image, ImageDraw
+
+    path = os.path.join(DATA, f"receipt_{time.time()}.png")
+    im = Image.new("RGB", (360, 640), "white")
+    d = ImageDraw.Draw(im)
+    for i, line in enumerate(RECEIPT_TEXT.replace("₹", "Rs ").splitlines()):
+        d.text((20, 40 + i * 40), line, fill="black")
+    im.save(path)
+    return path
+
+
+def fake_ocr(path):
+    return RECEIPT_TEXT
+
+
+@step("home -> Add from receipt -> enter it myself")
+def _():
+    app.platform.ocr_image = fake_ocr     # ML Kit only exists on the phone
+    tap("Home")
+    tap("Add from receipt")
+    screen_is("import")
+    expect_text("Share")
+    tap("Enter it myself")
+
+
+@step("manual receipt: amount, payee, category, confirm")
+def _():
+    expect_text("What was this expense?")
+    type_into("Amount", "85")
+    type_into("Paid to", "Corner Shop")
+    tap("Groceries")
+    n = payment_count()
+    tap("Confirm")
+    assert payment_count() == n + 1
+    p = app.db.list_payments(limit=1)[0]
+    assert p.payee_name == "Corner Shop" and str(p.amount) == "85.00" and p.category_name == "Groceries"
+
+
+@step("shared screenshot opens import and reads it", 1.0)
+def _():
+    from emergerpay.platform.base import SharedItem
+
+    screen_is("home")
+    app.import_shared(SharedItem(image_path=receipt_png(), text=""))
+
+
+@step("popup pre-filled from the receipt")
+def _():
+    screen_is("import")
+    shot("12_receipt_popup")
+    assert field_with_hint("Amount").text == "1.00"
+    assert field_with_hint("Paid to").text == "Asma briyani king"
+    expect_text("UPI ref 634512345678")
+    tap("Food & Dining")
+    tap("Confirm")
+
+
+@step("receipt saved as paid + tagged")
+def _():
+    p = app.db.find_payment_by_txn("634512345678")
+    assert p and p.status.value == "paid_verified" and p.category_name == "Food & Dining"
+    assert p.payee_vpa == "Q338515422@ybl"
+
+
+@step("same receipt shared again -> already added", 1.0)
+def _():
+    from emergerpay.platform.base import SharedItem
+
+    app.import_shared(SharedItem(image_path=receipt_png(), text=""))
+
+
+@step("duplicate: confirm shows 'Already added' and links to it")
+def _():
+    n = payment_count()
+    tap("Confirm")
+    assert payment_count() == n
+    expect_text("already in your expenses")
+    tap("View it")
+    screen_is("detail")
+    expect_text("Asma briyani king")
+
+
+@step("share while app is locked waits for unlock")
+def _():
+    from emergerpay.platform.base import SharedItem
+
+    app.show_lock()
+    app.import_shared(SharedItem(text="Paid ₹40 to Metro Cafe (metrocafe@ybl) using PhonePe. UPI Ref: 634577778888"))
+    screen_is("lock")
+    keypad("482613")
+
+
+@step("after unlock the receipt popup appears", 1.0)
+def _():
+    screen_is("import")
+    assert field_with_hint("Amount").text == "40.00"
+    tap("Cancel")
+
+
+@step("upload screenshot button", 0.6)
+def _():
+    app.platform.pick_image = lambda cb: cb(receipt_png())
+    tap("Upload screenshot")
+
+
+@step("uploaded screenshot is read", 1.0)
+def _():
+    expect_text("What was this expense?")
+    tap("Cancel")
+
+
+@step("back from import to home", 0.6)
+def _():
+    assert not modals()
+    back()
+    screen_is("home")
+
+
 # ------------------------------------------------------- crash guard
 @step("an unexpected error does not close the app")
 def _():

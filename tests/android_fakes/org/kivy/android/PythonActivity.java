@@ -16,4 +16,7 @@ public class PythonActivity extends Context {
   public android.view.Window getWindow(){ return window; }
   public android.view.WindowManager getWindowManager(){ return new android.view.WindowManager(){
     public android.view.Display getDefaultDisplay(){ return new android.view.Display(); } }; }
-  public boolean moveTaskToBack(boolean b){ inBackground = true; return true; } }
+  public boolean moveTaskToBack(boolean b){ inBackground = true; return true; }
+  public Intent intent = new Intent("android.intent.action.MAIN");
+  public Intent getIntent(){ return intent; }
+  public void setIntent(Intent i){ intent = i; } }

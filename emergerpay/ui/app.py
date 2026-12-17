@@ -35,6 +35,7 @@ from .screens import (
     InsightsScreen, LockScreen, LoginScreen, PayeesScreen, ResultScreen, ScanScreen, SettingsScreen,
     StatusCheckScreen,
 )
+from .receipt_import import ImportScreen
 from .widgets import confirm_dialog, toast
 
 log = logging.getLogger("emergerpay")
@@ -139,6 +140,7 @@ class EMergerPayApp(App):
         self.stack: list[str] = []
         self.locked = False
         self._before_lock: str | None = None
+        self._pending_share = None   # a receipt shared while the app was locked
         self._paused_at: float | None = None
         self.compromised_warning = self.platform.is_device_compromised()
 
@@ -148,7 +150,7 @@ class EMergerPayApp(App):
             (AmountScreen, "amount"), (ConfirmScreen, "confirm"), (StatusCheckScreen, "status_check"),
             (ResultScreen, "result"), (HistoryScreen, "history"), (DetailScreen, "detail"),
             (InsightsScreen, "insights"), (CategoriesScreen, "categories"), (BudgetsScreen, "budgets"),
-            (PayeesScreen, "payees"), (SettingsScreen, "settings"),
+            (PayeesScreen, "payees"), (SettingsScreen, "settings"), (ImportScreen, "import"),
         ):
             self.sm.add_widget(cls(name=name))
         Window.bind(on_keyboard=self._on_key)
@@ -156,6 +158,10 @@ class EMergerPayApp(App):
 
     def on_start(self):
         self.platform.request_notifications()
+        self.platform.set_share_handler(self.import_shared)
+        shared = self.platform.take_shared()
+        if shared is not None:
+            self._pending_share = shared
         if self.db.get_user() is None and self.db.get_setting("offline_mode") != "1":
             self.go("login", root=True)
         elif self.lock.enabled:
@@ -241,6 +247,10 @@ class EMergerPayApp(App):
         prev, self._before_lock = self._before_lock, None
         if self.flow.awaiting_upi:
             return
+        if self._pending_share is not None:
+            item, self._pending_share = self._pending_share, None
+            self.import_shared(item)
+            return
         if prev and prev not in ("home",):
             self.sm.transition = NoTransition()
             self.sm.current = prev   # back to where the user was
@@ -249,7 +259,26 @@ class EMergerPayApp(App):
 
     def enter_home(self) -> None:
         self.go("home", root=True)
+        if self._pending_share is not None:
+            item, self._pending_share = self._pending_share, None
+            Clock.schedule_once(lambda dt: self.import_shared(item), 0.2)
+            return
         Clock.schedule_once(lambda dt: self.check_open_payments(), 0.3)
+
+    # ------------------------------------------------ receipts from any app
+    def import_shared(self, item) -> None:
+        """A receipt shared from Google Pay, PhonePe, Paytm, the gallery..."""
+        if self.locked or self.sm.current == "login":
+            self._pending_share = item   # handled after unlock / login
+            return
+        scr = self.sm.get_screen("import")
+        self.go("import", root=True)
+        scr.load(item.image_path, item.text)
+
+    def open_import(self) -> None:
+        scr = self.sm.get_screen("import")
+        scr.image_path, scr.shared_text = None, ""
+        self.go("import")
 
     def check_open_payments(self) -> None:
         """FR-14: restore a payment left Pending (e.g. app killed during the UPI trip)."""
@@ -444,7 +473,7 @@ class EMergerPayApp(App):
 
         CategorySheet(payment_id, on_done=done).open()
 
-    def after_categorized(self, payment_id: int, category_id: int | None) -> None:
+    def after_categorized(self, payment_id: int, category_id: int | None, quiet: bool = False) -> None:
         self.sync_soon()
         p = self.db.get_payment(payment_id)
         if p and p.initiated_at:
@@ -452,7 +481,8 @@ class EMergerPayApp(App):
                 toast(msg, duration=4)
                 self.platform.notify("Budget alert", msg)
                 return
-        toast("Saved")
+        if not quiet:
+            toast("Saved")
 
     def open_detail(self, payment_id: int) -> None:
         self.detail_id = payment_id

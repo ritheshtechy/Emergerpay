@@ -13,6 +13,10 @@ EMerger Pay never holds money and never asks for a UPI PIN. It reads the QR code
 ![screens](docs/screens_1.png)
 ![screens](docs/screens_2.png)
 
+## Add any UPI payment from its receipt
+
+Pay in any UPI app (Google Pay, PhonePe, Paytm, BHIM, bank apps). On its success screen tap **Share** and choose **EMerger Pay**. The app opens on **Add from receipt** and reads the screenshot on the phone (Google ML Kit, offline). It then asks **What was this expense?** with the amount and payee filled in and editable. Pick a category, tap **Confirm**, and it's saved. You can also tap **Upload screenshot** to pick a saved screenshot. The same receipt can't be added twice (matched by UPI reference), and a receipt for a payment you started from EMerger Pay completes that pending entry instead of adding a new one. Code: `core/receipt.py` (reading the text), `PaymentService.record_receipt`, `ui/receipt_import.py`, and `take_shared`/`ocr_image` in `platform/android.py`.
+
 ## Layout
 
 ```

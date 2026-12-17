@@ -1,0 +1,159 @@
+"""Receipt reading: text as OCR returns it from UPI app success screens."""
+from datetime import datetime
+from decimal import Decimal
+
+from emergerpay.core.receipt import parse_receipt, parse_when
+
+PHONEPE = """8:41 4G 82
+Transaction Successful
+08:41 pm on 17 Dec 2026
+Paid to
+Asma briyani king
+Q338515422@ybl
+₹1
+Banking Name : ASMA BRIYANI KING
+Transfer Details
+Transaction ID
+T2612172041355234567890
+Debited from
+XXXXXXXX4321
+₹1
+UTR: 634512345678
+Powered by UPI ICICI Bank
+Share Receipt"""
+
+GPAY = """Google Pay
+₹250
+Completed
+17 Dec 2026, 8:41 pm
+State Bank of India 4321
+UPI transaction ID
+634598765432
+To: RAJU TEA STALL
+teastall@okaxis
+From: ASHA KUMAR (State Bank of India)
+asha@oksbi
+Google transaction ID
+CICAgKj1234567"""
+
+PAYTM = """Paid Successfully to
+Big Store
+store@paytm
+Rs.249.50
+UPI Ref No: 634511112222
+17 Dec 2026, 09:15 PM
+From: Paytm Payments Bank
+Share"""
+
+GPAY_OCR_NO_RUPEE = """Google Pay
+1,200
+Completed
+Dec 17, 2026, 9:05 PM
+To Priya S
+priya.s@oksbi
+UPI transaction ID: 634500001111"""
+
+BANK_FAILED = """Payment Failed
+Amount ₹500.00
+Sent to SHOP ONE
+shop1@okhdfcbank
+17/12/2026 10:02
+UPI Ref No 634599990000"""
+
+SHARED_TEXT = "Paid ₹40 to Metro Cafe (metrocafe@ybl) using PhonePe. UPI Ref: 634577778888"
+
+
+def test_phonepe():
+    r = parse_receipt(PHONEPE)
+    assert r.amount == Decimal("1.00")
+    assert r.payee_name == "Asma briyani king" and r.payee_vpa == "Q338515422@ybl"
+    assert r.upi_ref == "634512345678" and r.status == "success"
+    assert r.when == datetime(2026, 12, 17, 20, 41)
+
+
+def test_gpay_ignores_payer_details():
+    r = parse_receipt(GPAY)
+    assert r.amount == Decimal("250.00") and r.app == "Google Pay"
+    assert r.payee_name == "Raju Tea Stall" and r.payee_vpa == "teastall@okaxis"
+    assert r.upi_ref == "634598765432" and r.when == datetime(2026, 12, 17, 20, 41)
+
+
+def test_paytm():
+    r = parse_receipt(PAYTM)
+    assert r.amount == Decimal("249.50") and r.payee_name == "Big Store" and r.payee_vpa == "store@paytm"
+    assert r.upi_ref == "634511112222" and r.when == datetime(2026, 12, 17, 21, 15)
+
+
+def test_ocr_dropped_rupee_sign():
+    r = parse_receipt(GPAY_OCR_NO_RUPEE)
+    assert r.amount == Decimal("1200.00") and r.payee_name == "Priya S" and r.payee_vpa == "priya.s@oksbi"
+    assert r.upi_ref == "634500001111"
+
+
+def test_failed_receipt_flagged():
+    r = parse_receipt(BANK_FAILED)
+    assert r.status == "failed" and r.amount == Decimal("500.00") and r.notes
+    assert r.payee_vpa == "shop1@okhdfcbank" and r.when == datetime(2026, 12, 17, 10, 2)
+
+
+def test_shared_text_one_line():
+    r = parse_receipt(SHARED_TEXT)
+    assert r.amount == Decimal("40.00") and r.payee_vpa == "metrocafe@ybl" and r.upi_ref == "634577778888"
+    assert r.app == "PhonePe"
+
+
+def test_unreadable():
+    r = parse_receipt("blurry nonsense")
+    assert not r.usable and r.payee_name == ""
+
+
+def test_dates():
+    assert parse_when("16 December 2026 at 08:41 PM") == datetime(2026, 12, 16, 20, 41)
+    assert parse_when("12:05 am on 1 Jan 2027") == datetime(2027, 1, 1, 0, 5)
+
+
+# ------------------------------------------------------------- recording
+import pytest  # noqa: E402
+
+from emergerpay.core.models import PaymentStatus as S  # noqa: E402
+from emergerpay.core.service import DuplicateReceipt  # noqa: E402
+from emergerpay.core.upi import parse_upi_qr  # noqa: E402
+
+
+def test_record_receipt_creates_tagged_paid_entry(svc, db):
+    food = db.find_category("Food & Dining")
+    r = parse_receipt(PHONEPE)
+    p = svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, r.when, food.id, note="lunch",
+                           app="PhonePe")
+    assert p.status is S.PAID_VERIFIED and p.category_name == "Food & Dining" and p.upi_txn_id == r.upi_ref
+    assert p.payee_vpa == "Q338515422@ybl" and p.payee_name == "Asma briyani king"
+    assert p.initiated_at == datetime(2026, 12, 17, 20, 41) and p.upi_app == "PhonePe"
+    # Same payee next time: suggest the category used before.
+    assert svc.receipt_suggestion("Asma briyani king", "Q338515422@ybl").id == food.id
+
+
+def test_duplicate_receipt_rejected(svc, db):
+    r = parse_receipt(GPAY)
+    svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, r.when)
+    with pytest.raises(DuplicateReceipt):
+        svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, r.when)
+    assert len(db.list_payments()) == 1
+
+
+def test_receipt_completes_pending_direct_payment(svc, db, clock):
+    payload = parse_upi_qr("upi://pay?pa=Q338515422@ybl&pn=Asma%20briyani%20king&mc=5812")
+    pending = svc.create_pending(payload, "1").payment          # "pay in your UPI app" flow
+    clock.advance(minutes=3)
+    r = parse_receipt(PHONEPE)
+    p = svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, clock(), None)
+    assert p.id == pending.id and p.status is S.PAID_VERIFIED and p.upi_txn_id == "634512345678"
+    assert len(db.list_payments()) == 1 and not svc.open_payments()
+
+
+def test_receipt_without_upi_id_and_failed_receipt(svc, db):
+    p = svc.record_receipt("99", "Corner Shop", "", "", None, None)
+    assert p.payee_name == "Corner Shop" and p.status is S.PAID_VERIFIED
+    with pytest.raises(ValueError, match="failed"):
+        svc.record_receipt("500", "Shop One", "shop1@okhdfcbank", "634599990000", None, None, status="failed")
+    with pytest.raises(ValueError, match="who you paid"):
+        svc.record_receipt("5", "", "", "", None, None)

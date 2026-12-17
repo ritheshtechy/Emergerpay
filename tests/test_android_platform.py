@@ -187,3 +187,39 @@ def test_open_upi_app_normally(plat):
     started = plat.activity.lastStarted
     assert started.action == "main" and started.pkg == "com.phonepe.app" and started.flags & 0x10000000
     assert plat.open_upi_app(BY_KEY["gpay"]) is False      # not installed
+
+
+def test_shared_receipt_image_and_text(plat):
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    shared.setType("image/*")
+    from jnius import cast
+
+    uri = plat.J("android.net.Uri").parse("content://gpay/receipt.png")
+    shared.putExtra("android.intent.extra.STREAM", cast("android.os.Parcelable", uri))
+    shared.putExtra("android.intent.extra.TEXT", "Paid ₹40 to Metro Cafe")
+    plat.activity.setIntent(shared)
+    item = plat.take_shared()
+    assert item.text == "Paid ₹40 to Metro Cafe" and Path(item.image_path).read_bytes() == bytes([1, 2, 3, 4, 5])
+    assert plat.take_shared() is None                     # consumed: not imported twice
+
+
+def test_share_while_app_open_calls_handler(plat):
+    got = []
+    plat.set_share_handler(got.append)
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("android.intent.extra.TEXT", "Paid ₹5 to X")
+    plat.bound["on_new_intent"](shared)
+    assert got and got[0].text == "Paid ₹5 to X" and got[0].image_path is None
+    plat.bound["on_new_intent"](Intent("android.intent.action.MAIN"))   # not a share: ignored
+    assert len(got) == 1
+
+
+def test_ocr_with_ml_kit(plat, tmp_path):
+    TR = plat.J("com.google.mlkit.vision.text.TextRecognition")
+    TR.nextText = "Paid to\nAsma briyani king\n₹1"
+    img = tmp_path / "r.png"
+    img.write_bytes(b"x")
+    assert plat.ocr_image(str(img)) == "Paid to\nAsma briyani king\n₹1"
+    assert TR.closed

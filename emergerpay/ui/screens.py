@@ -387,6 +387,11 @@ class HomeScreen(BaseScreen):
         scan = AppButton(text=_("Scan & Pay"), height=dp(76), font_size=T.FONT_LG)
         scan.bind(on_release=lambda *_: a.go("scan"))
         b.add_widget(scan)
+        add = secondary(text="Add from receipt")
+        add.bind(on_release=lambda *_: a.open_import())
+        b.add_widget(add)
+        b.add_widget(muted("Paid in another app? Tap Share on its success screen and choose EMerger Pay.",
+                           halign="center"))
 
         summary = monthly_summary(a.db, month_key(a.svc.now()))
         card = Card()
@@ -451,7 +456,7 @@ class HomeScreen(BaseScreen):
         b.add_widget(txt(f"[b]{_('Recent payments')}[/b]"))
         recent = a.db.list_payments(limit=8)
         if not recent:
-            b.add_widget(muted("No payments yet. Tap Scan & Pay to make your first one."))
+            b.add_widget(muted("No payments yet. Scan & Pay, or share a payment receipt from any UPI app."))
         lst = ListBox()
         for p in recent:
             lst.add_widget(payment_row(p, a.open_detail))

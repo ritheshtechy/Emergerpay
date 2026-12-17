@@ -57,7 +57,8 @@ class AndroidPlatform(Platform):
         self.Intent = autoclass("android.content.Intent")
         self.Uri = autoclass("android.net.Uri")
         self._handlers: dict[int, Callable] = {}
-        activity.bind(on_activity_result=self._on_activity_result)
+        activity.bind(on_activity_result=self._on_activity_result, on_new_intent=self._on_new_intent)
+        self._share_handler: Callable | None = None
         # Java helpers from android/emergerpay-helpers.aar (alarms, notifications, file sharing).
         self.Reminders = autoclass("org.emerger.helpers.Reminders")
         self.ExportProvider = autoclass("org.emerger.helpers.ExportProvider")
@@ -171,11 +172,18 @@ class AndroidPlatform(Platform):
             if result_code != RESULT_OK or data is None or data.getData() is None:
                 _main(on_picked, None)
                 return
-            uri = data.getData()
-            # Copy content:// stream to a temp file PIL can open.
-            stream = self.activity.getContentResolver().openInputStream(uri)
-            out = self.data_dir() / "picked_qr.img"
-            out.parent.mkdir(parents=True, exist_ok=True)
+            _main(on_picked, str(self._copy_uri(data.getData(), "picked_image.img")))
+
+        self._handlers[PICK_IMAGE_REQUEST] = handler
+        self.activity.startActivityForResult(intent, PICK_IMAGE_REQUEST)
+
+    # ------------------------------------------------- shared receipts
+    def _copy_uri(self, uri, name: str) -> Path:
+        """Copy a content:// (or file://) stream into the app's folder so PIL/OCR can open it."""
+        stream = self.activity.getContentResolver().openInputStream(uri)
+        out = self.data_dir() / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        try:
             with open(out, "wb") as fh:
                 buf = bytearray(65536)
                 while True:
@@ -183,11 +191,80 @@ class AndroidPlatform(Platform):
                     if n == -1:
                         break
                     fh.write(bytes(buf[:n]))
+        finally:
             stream.close()
-            _main(on_picked, str(out))
+        return out
 
-        self._handlers[PICK_IMAGE_REQUEST] = handler
-        self.activity.startActivityForResult(intent, PICK_IMAGE_REQUEST)
+    def set_share_handler(self, handler: Callable) -> None:
+        """handler(SharedItem) is called on the UI thread for every receipt shared to the app."""
+        self._share_handler = handler
+
+    def take_shared(self, intent=None):
+        """Read a "Share" sent to EMerger Pay (receipt image and/or text), once."""
+        from .base import SharedItem
+
+        intent = intent if intent is not None else self.activity.getIntent()
+        if intent is None or jstr(intent.getAction()) != self.Intent.ACTION_SEND:
+            return None
+        text = jstr(intent.getStringExtra(self.Intent.EXTRA_TEXT))
+        uri = intent.getParcelableExtra(self.Intent.EXTRA_STREAM)
+        if uri is not None:
+            from jnius import cast  # type: ignore
+
+            # Returned as a plain Parcelable; Android's ContentResolver needs a Uri.
+            uri = cast("android.net.Uri", uri)
+        if uri is None:
+            clip = intent.getClipData()
+            if clip is not None and clip.getItemCount() > 0:
+                uri = clip.getItemAt(0).getUri()
+        image = None
+        if uri is not None:
+            try:
+                image = str(self._copy_uri(uri, "shared_receipt.img"))
+            except Exception:
+                log.exception("could not read the shared image")
+        # Consume it so a restart or rotation doesn't import it again.
+        self.activity.setIntent(self.Intent())
+        if not image and not text:
+            return None
+        return SharedItem(image_path=image, text=text)
+
+    def _on_new_intent(self, intent):
+        # A share arriving while the app is already open.
+        try:
+            item = self.take_shared(intent)
+        except Exception:
+            log.exception("reading shared item failed")
+            return
+        if item is not None and self._share_handler is not None:
+            _main(self._share_handler, item)
+
+    def ocr_image(self, path: str) -> str:
+        """Read the text in a screenshot on the phone (Google ML Kit, offline). Call off the UI thread."""
+        try:
+            InputImage = self.autoclass("com.google.mlkit.vision.common.InputImage")
+            TextRecognition = self.autoclass("com.google.mlkit.vision.text.TextRecognition")
+            Options = self.autoclass("com.google.mlkit.vision.text.latin.TextRecognizerOptions")
+            Tasks = self.autoclass("com.google.android.gms.tasks.Tasks")
+            File = self.autoclass("java.io.File")
+            image = InputImage.fromFilePath(self.activity, self.Uri.fromFile(File(path)))
+            client = TextRecognition.getClient(Options.DEFAULT_OPTIONS)
+            try:
+                result = getattr(Tasks, "await")(client.process(image))   # "await" is a Python keyword
+                return jstr(result.getText())
+            finally:
+                client.close()
+        finally:
+            # Android aborts the app if a thread that used Java exits still attached.
+            import threading
+
+            if threading.current_thread() is not threading.main_thread():
+                try:
+                    from jnius import detach  # type: ignore
+
+                    detach()
+                except Exception:
+                    pass
 
     def set_torch(self, on: bool, camera_widget=None) -> bool:
         # While the scanner preview is open the camera is held by Kivy, so the

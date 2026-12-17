@@ -55,6 +55,17 @@ class DesktopPlatform(Platform):
             pass
         return True
 
+    def ocr_image(self, path: str) -> str:
+        # Desktop: use Tesseract if installed; otherwise the user types the details.
+        try:
+            import pytesseract  # type: ignore
+            from PIL import Image
+
+            with Image.open(path) as img:
+                return pytesseract.image_to_string(img)
+        except Exception:
+            return ""
+
     def pick_image(self, on_picked: Callable[[str | None], None]) -> None:
         from ..ui.widgets import FilePickerPopup
 

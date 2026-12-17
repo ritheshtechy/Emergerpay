@@ -16,7 +16,7 @@ from .models import Category, Expense, Payee, Payment, PaymentStatus
 from .status import NextStep, Resolution, UserAnswer, resolve_upi_result, resolve_user_answer
 from .storage import Storage
 from .upi import (
-    UPIPayload, build_intent_uri, clean_note, is_qr_only_merchant, format_inr, new_tr_ref, parse_amount, parse_upi_qr,
+    UPIPayload, build_intent_uri, clean_note, is_qr_only_merchant, is_valid_vpa, format_inr, new_tr_ref, parse_amount, parse_upi_qr,
 )
 
 DUPLICATE_WINDOW = timedelta(minutes=2)
@@ -59,6 +59,17 @@ class CategorySuggestion:
     chips: list[Category]         # top N shown first
     more: list[Category]          # behind "More"
     reason: str = ""
+
+
+class DuplicateReceipt(ValueError):
+    """This receipt (same UPI reference) was already added."""
+
+    def __init__(self, payment: Payment):
+        super().__init__("This payment is already in your expenses.")
+        self.payment = payment
+
+
+RECEIPT_MATCH_WINDOW = timedelta(days=3)
 
 
 class PaymentService:
@@ -192,6 +203,81 @@ class PaymentService:
         assert payee is not None
         return UPIPayload(pa=payee.vpa, pn=payee.display_name, mc=payee.mcc, am=old.amount,
                           raw=f"retry:{old.tr_ref}")
+
+    # --------------------------------------------- receipts from any UPI app
+    def record_receipt(self, amount, payee_name: str = "", payee_vpa: str = "", upi_ref: str = "",
+                       when: datetime | None = None, category_id: int | None = None, note: str = "",
+                       tags: list[str] | None = None, app: str = "", status: str = "success") -> Payment:
+        """Add a payment made in another UPI app, from its shared receipt.
+
+        * Same UPI reference already saved -> DuplicateReceipt.
+        * A pending "pay in your UPI app" payment with the same amount and
+          payee is completed instead of adding a second entry.
+        * Otherwise a new paid entry is created and tagged.
+        """
+        amt = parse_amount(amount)
+        if status == "failed":
+            raise ValueError("This receipt shows a failed payment, so no money was spent.")
+        payee_name = " ".join((payee_name or "").split())[:99]
+        payee_vpa = (payee_vpa or "").strip()
+        if not payee_name and not payee_vpa:
+            raise ValueError("Enter who you paid")
+        dup = self.db.find_payment_by_txn(upi_ref)
+        if dup:
+            raise DuplicateReceipt(dup)
+        paid = status != "pending"
+
+        match = self._match_open_payment(amt, payee_name, payee_vpa, when)
+        if match is not None:
+            match.upi_txn_id = upi_ref or match.upi_txn_id
+            self.db.update_payment(match)
+            if paid:
+                self._apply(match, Resolution(PaymentStatus.PAID_VERIFIED, NextStep.CATEGORIZE, upi_ref,
+                                              reason="Receipt"))
+            p = self._get(match.id)  # type: ignore[arg-type]
+        else:
+            key = payee_vpa if is_valid_vpa(payee_vpa) else f"receipt:{payee_name.lower()}"
+            existing = self.db.find_payee(key)
+            payee = self.db.upsert_payee(key, payee_name or (existing.display_name if existing else payee_vpa))
+            p = self.db.create_payment(Payment(
+                id=None, payee_id=payee.id, amount=amt, tr_ref=new_tr_ref("RCP"),  # type: ignore[arg-type]
+                note="", upi_app=app or "receipt", initiated_at=when or self.now(),
+                status=PaymentStatus.PAID_VERIFIED if paid else PaymentStatus.PENDING,
+            ))
+            p.upi_txn_id = upi_ref
+            p.resolved_at = self.now() if paid else None
+            p = self.db.update_payment(p)
+        if category_id is not None or note or tags:
+            self.categorize(p.id, category_id, note=note, tags=tags)  # type: ignore[arg-type]
+        return self._get(p.id)  # type: ignore[arg-type]
+
+    def _match_open_payment(self, amount: Decimal, name: str, vpa: str,
+                            when: datetime | None) -> Payment | None:
+        ref_time = when or self.now()
+        for p in self.open_payments():
+            if p.amount != amount or not p.initiated_at:
+                continue
+            if abs(p.initiated_at - ref_time) > RECEIPT_MATCH_WINDOW:
+                continue
+            same_vpa = vpa and p.payee_vpa.lower() == vpa.lower()
+            same_name = name and (p.payee_name or "").strip().lower() == name.strip().lower()
+            if same_vpa or same_name:
+                return p
+        return None
+
+    def receipt_suggestion(self, payee_name: str, payee_vpa: str) -> Category | None:
+        """Category for a receipt: same payee before, else the merchant-code mapping."""
+        payee = self.db.find_payee(payee_vpa) if payee_vpa else None
+        if payee is None and payee_name:
+            payee = self.db.find_payee(f"receipt:{payee_name.lower()}")
+        if payee and payee.last_category_id:
+            cat = self.db.get_category(payee.last_category_id)
+            if cat and not cat.is_hidden:
+                return cat
+        if payee and payee.mcc:
+            name = category_for_mcc(payee.mcc)
+            return self.db.find_category(name) if name else None
+        return None
 
     # ---------------------------------------------------------- 6: return
     def handle_upi_result(self, payment_id: int, response, *, platform: str = "android",
