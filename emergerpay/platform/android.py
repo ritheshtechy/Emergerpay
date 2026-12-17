@@ -24,6 +24,23 @@ PICK_IMAGE_REQUEST = 4723
 RESULT_OK = -1
 
 
+def jstr(value) -> str:
+    """Text from a Java call as a Python str.
+
+    pyjnius already turns a returned java.lang.String (also when declared as
+    CharSequence or Object) into a Python str, which has no .toString();
+    other Java objects (SpannableString, Integer...) still need toString().
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return str(value.toString())
+    except Exception:
+        return str(value)
+
+
 def _main(fn, *args):
     Clock.schedule_once(lambda dt: fn(*args), 0)
 
@@ -84,7 +101,7 @@ class AndroidPlatform(Platform):
             if known:
                 apps.append(known)
             else:
-                label = str(found.get(i).loadLabel(pm).toString())
+                label = jstr(found.get(i).loadLabel(pm)) or pkg
                 apps.append(UPIApp(pkg, label, pkg, "", ""))
         order = {a.key: n for n, a in enumerate(UPI_APPS)}
         return sorted(apps, key=lambda a: order.get(a.key, 99))
@@ -97,7 +114,11 @@ class AndroidPlatform(Platform):
         if intent.resolveActivity(pm) is None:
             if app is None:
                 return False
-            intent = self._upi_intent(uri)  # preferred app gone: fall back to chooser
+            # Preferred app was uninstalled: fall back to the chooser.
+            app = None
+            intent = self._upi_intent(uri)
+            if intent.resolveActivity(pm) is None:
+                return False
         if app is None:
             String = self.autoclass("java.lang.String")
             intent = self.Intent.createChooser(intent, String("Pay with"))
@@ -112,7 +133,7 @@ class AndroidPlatform(Platform):
                         parts = []
                         for key in extras.keySet().toArray():
                             val = extras.get(key)
-                            parts.append(f"{key}={val.toString() if val is not None else ''}")
+                            parts.append(f"{jstr(key)}={jstr(val)}")
                         response = "&".join(parts) or None
             cancelled = result_code != RESULT_OK and not response
             _main(on_result, response, cancelled)
@@ -146,6 +167,7 @@ class AndroidPlatform(Platform):
             # Copy content:// stream to a temp file PIL can open.
             stream = self.activity.getContentResolver().openInputStream(uri)
             out = self.data_dir() / "picked_qr.img"
+            out.parent.mkdir(parents=True, exist_ok=True)
             with open(out, "wb") as fh:
                 buf = bytearray(65536)
                 while True:

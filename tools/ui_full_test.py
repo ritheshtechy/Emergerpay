@@ -63,6 +63,8 @@ current = ["start"]
 
 class Catch(ExceptionHandler):
     def handle_exception(self, inst):
+        if "deliberate test error" in str(inst):
+            return ExceptionManager.PASS
         failures.append(f"[{current[0]}] uncaught {type(inst).__name__}: {inst}\n{traceback.format_exc()}")
         return ExceptionManager.PASS
 
@@ -692,6 +694,24 @@ def _():
     assert app.db.get_setting("language") == "ta"
     tap("English")
     assert app.db.get_setting("language") == "en"
+
+
+# ------------------------------------------------------- crash guard
+@step("an unexpected error does not close the app")
+def _():
+    def boom(dt):
+        raise RuntimeError("deliberate test error")
+    Clock.schedule_once(boom, 0)
+
+
+@step("error recorded and shown in Settings", 0.8)
+def _():
+    assert app.sm.current, "app stopped"
+    tap("Settings")
+    expect_text("Error log")
+    expect_text("deliberate test error")
+    tap("Clear error log")
+    expect_text("No errors recorded.")
 
 
 # ------------------------------------------------------- back on root

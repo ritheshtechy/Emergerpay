@@ -1405,6 +1405,25 @@ class SettingsScreen(BaseScreen):
             lo.bind(on_release=lambda *_: a.logout())
             priv.add_widget(lo)
         b.add_widget(priv)
+        # Error log: what to send us if something goes wrong on a phone.
+        errors = a.crash_guard.read()
+        err = Card()
+        err.add_widget(txt("[b]Error log[/b]"))
+        if errors:
+            last = errors.strip().split("\n--- ")[-1].strip().splitlines()
+            summary = "\n".join(last[:1] + last[-3:])
+            err.add_widget(muted(f"{errors.count('--- ')} error(s) recorded. Latest:"))
+            err.add_widget(muted(esc(summary[-600:]), color=T.DANGER))
+            share = secondary(text="Share error log")
+            share.bind(on_release=lambda *_: a.share_error_log())
+            clear = secondary(text="Clear error log")
+            clear.bind(on_release=lambda *_: (a.crash_guard.clear(), self.refresh()))
+            err.add_widget(share)
+            err.add_widget(clear)
+        else:
+            err.add_widget(muted("No errors recorded."))
+        b.add_widget(err)
+
         from .. import __version__
 
         b.add_widget(muted(f"EMerger Pay v{__version__} · We never ask for your UPI PIN.", halign="center"))

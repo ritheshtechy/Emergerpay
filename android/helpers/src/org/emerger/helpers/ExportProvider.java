@@ -77,6 +77,7 @@ public class ExportProvider extends ContentProvider {
         String n = uri.getLastPathSegment() == null ? "" : uri.getLastPathSegment().toLowerCase();
         if (n.endsWith(".pdf")) return "application/pdf";
         if (n.endsWith(".csv")) return "text/csv";
+        if (n.endsWith(".txt")) return "text/plain";
         return "application/octet-stream";
     }
 

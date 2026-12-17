@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,ttf,txt
 source.exclude_dirs = tests,tools,bin,.buildozer,.git,emergerpay/server,android
 source.exclude_patterns = emergerpay/assets/fonts/NotoSansTamil-Regular.ttf
-version = 0.1.0
+version = 0.1.1
 
 # pyzbar + libzbar decode QR codes from camera frames; plyer posts notifications.
 # PDF export uses Pillow on Android (ReportLab's p4a recipe downloads from a non-GitHub host).

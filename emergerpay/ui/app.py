@@ -45,6 +45,57 @@ REASK_AFTER_SECONDS = 30 * 60   # after "Not sure", don't ask again on every app
 FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 
 
+class CrashGuard:
+    """Keeps the app open when a bug raises, and records it for the user to send.
+
+    Without this, any unexpected exception closes a Kivy app on Android.
+    The last errors are kept in errors.log (shown under Settings -> Error log).
+    """
+
+    MAX_BYTES = 64_000
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._last_toast = 0.0
+
+    def handle_exception(self, inst) -> int:
+        import time
+        import traceback
+
+        from kivy.base import ExceptionManager
+
+        text = "".join(traceback.format_exception(type(inst), inst, inst.__traceback__))
+        log.error("unhandled error\n%s", text)
+        try:
+            from .. import __version__
+
+            old = self.path.read_text(encoding="utf-8") if self.path.exists() else ""
+            entry = f"--- {datetime.now():%Y-%m-%d %H:%M:%S} v{__version__}\n{text}\n"
+            self.path.write_text((old + entry)[-self.MAX_BYTES:], encoding="utf-8")
+        except OSError:
+            pass
+        if time.time() - self._last_toast > 3:
+            self._last_toast = time.time()
+            try:
+                toast("Something went wrong. The app kept running and saved the error in Settings > Error log.",
+                      duration=4)
+            except Exception:
+                pass
+        return ExceptionManager.PASS
+
+    def read(self) -> str:
+        try:
+            return self.path.read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    def clear(self) -> None:
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+
 @dataclass
 class Flow:
     """State of the current scan -> pay -> categorize run."""
@@ -68,6 +119,12 @@ class EMergerPayApp(App):
         self.platform = get_platform()
         data_dir = self.platform.data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)
+        from kivy.base import ExceptionHandler, ExceptionManager
+
+        self.crash_guard = CrashGuard(data_dir / "errors.log")
+        guard = self.crash_guard
+        ExceptionManager.add_handler(type("Guard", (ExceptionHandler,), {
+            "handle_exception": lambda self, inst: guard.handle_exception(inst)})())
         self.db = Storage(os.environ.get("EMP_DB_PATH") or data_dir / "emergerpay.db")
         set_language(self.db.get_setting("language", "en") or "en")
         self._apply_font()
@@ -416,6 +473,18 @@ class EMergerPayApp(App):
             return
         saved = self.platform.share_file(path, "text/csv" if fmt == "csv" else "application/pdf")
         toast(f"Saved to Downloads/EMerger Pay/{saved}" if saved else f"Saved {path}", duration=4)
+
+    def share_error_log(self) -> None:
+        text = self.crash_guard.read()
+        if not text:
+            toast("No errors recorded")
+            return
+        out_dir = self.platform.export_dir()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / "emergerpay_errors.txt"
+        path.write_text(text, encoding="utf-8")
+        saved = self.platform.share_file(path, "text/plain")
+        toast(f"Saved to Downloads/EMerger Pay/{saved}" if saved else f"Saved {path}")
 
     def delete_all_data(self) -> None:
         user = self.db.get_user()

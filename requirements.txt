@@ -13,3 +13,4 @@ uvicorn>=0.27
 pytest
 httpx             # FastAPI TestClient dependency
 fonttools         # only for tools/build_tamil_font.py
+pyjnius           # runs the Android platform code against stand-ins (tests/test_android_platform.py)
