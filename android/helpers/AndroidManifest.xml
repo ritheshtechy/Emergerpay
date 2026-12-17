@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into the app manifest by Gradle (python-for-android has no option for receivers/providers). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.emerger.helpers">
+    <uses-sdk android:minSdkVersion="26" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <application>
+        <receiver android:name="org.emerger.helpers.Reminders" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <provider android:name="org.emerger.helpers.ExportProvider"
+                  android:authorities="${applicationId}.exports"
+                  android:exported="false"
+                  android:grantUriPermissions="true" />
+    </application>
+</manifest>

@@ -44,9 +44,9 @@ def export_csv(db: Storage, date_from: datetime, date_to: datetime, path: str | 
 
 def export_pdf(db: Storage, date_from: datetime, date_to: datetime, path: str | Path) -> Path:
     """Write a PDF statement. Uses ReportLab when installed, else Pillow (the Android build)."""
-    try:
-        import reportlab  # noqa: F401
-    except ImportError:
+    import importlib.util
+
+    if importlib.util.find_spec("reportlab") is None:
         return _export_pdf_pillow(db, date_from, date_to, path)
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape

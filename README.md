@@ -19,6 +19,8 @@ EMerger Pay never holds money and never asks for a UPI PIN. It reads the QR code
 main.py                         app entry point (Buildozer packages this)
 buildozer.spec                  Android build config
 android/extra_manifest.xml      <queries> so Android 11+ can list UPI apps
+android/helpers/                Java: reminder alarms + notifications, export sharing/Downloads
+android/emergerpay-helpers.aar  the built helpers (rebuild with android/helpers/build.sh)
 emergerpay/
   core/                         platform-independent logic (fully tested)
     upi.py                      QR parsing/validation, intent URI, response parsing, INR formatting
@@ -34,14 +36,15 @@ emergerpay/
     qr_decode.py                QR decoding from images (pyzbar, OpenCV fallback)
     upi_apps.py                 known UPI apps, packages, iOS schemes
   platform/
-    android.py                  pyjnius: intents, startActivityForResult, FLAG_SECURE, device auth, torch, share
+    android.py                  pyjnius: intents, startActivityForResult, FLAG_SECURE, device auth, torch,
+                                camera, reminders, sharing
     desktop.py                  desktop dev platform with a simulated UPI app
-    reminder_service.py         Android background service for notifications
   ui/                           Kivy screens, widgets, category bottom sheet, i18n (English, Tamil)
   server/                       FastAPI backend
   assets/                       icon, splash, EMergerSans font (Roboto + Noto Sans Tamil)
 tests/                          pytest suite (core, server, sync)
-tools/ui_smoke.py               headless end-to-end UI run that saves screenshots
+tools/ui_full_test.py           end-to-end UI test: taps through every screen and button
+tools/ui_smoke.py               quick headless run that saves screenshots
 tools/build_tamil_font.py       rebuilds the merged font
 ```
 
@@ -69,10 +72,10 @@ EMP_DEV_OTP=1 uvicorn emergerpay.server.app:create_app --factory --port 8000
 EMP_API_URL=http://127.0.0.1:8000 python main.py
 ```
 
-**Headless UI run** (takes screenshots of every screen):
+**Full UI test.** This starts a local backend and taps through every screen and button: login, all payment outcomes, retry, history filters, detail actions, the category sheet, budgets, categories, settings, app lock, exports, sync, logout and deleting data. It prints each failure with the step that caused it.
 
 ```bash
-xvfb-run -a python tools/ui_smoke.py screenshots/
+xvfb-run -a python tools/ui_full_test.py screenshots/
 ```
 
 **Android APK** (on Linux or macOS with the Android build tooling that Buildozer installs):
@@ -86,7 +89,7 @@ buildozer android debug
 buildozer android deploy run logcat
 ```
 
-Set the backend URL with `EMP_API_URL` at build time, or change the `api_url` setting.
+In the app, set the backend address under **Server settings** on the login screen, or under Settings → Backup server. Without a server, choose **Use without an account**; everything except backup works.
 
 The APK lands in `bin/`. It is about 47 MB, holds native code for `arm64-v8a` and `armeabi-v7a`, and runs on Android 8+ (API 26–34). Notes from building it:
 
@@ -127,5 +130,5 @@ The APK lands in `bin/`. It is about 47 MB, holds native code for `arm64-v8a` an
 - **SMS verification** (Phase 3, opt-in) is not implemented. Instead, the user can tap *Mark verified* after checking their bank SMS.
 - **OTP SMS:** `server/sms.py` has only a console sender. Plug in a DLT-registered Indian SMS gateway before launch.
 - **Encryption at rest:** the ledger lives in the app's private storage and relies on Android file-based encryption. For field-level encryption, switch to SQLCipher.
-- **Scheduled reminders:** they run from a background service that checks every 15 minutes, not from exact alarms.
+- **Reminders** use Android's inexact alarms (Doze-friendly, no special permission), so they can arrive a few minutes late. They survive a reboot.
 - **Tamil:** only the main labels are translated, and switching language needs an app restart.

@@ -41,9 +41,9 @@ class AndroidPlatform(Platform):
         self.Uri = autoclass("android.net.Uri")
         self._handlers: dict[int, Callable] = {}
         activity.bind(on_activity_result=self._on_activity_result)
-        # Allow file:// URIs for sharing exports without a FileProvider.
-        StrictMode = autoclass("android.os.StrictMode")
-        StrictMode.setVmPolicy(autoclass("android.os.StrictMode$VmPolicy$Builder")().build())
+        # Java helpers from android/emergerpay-helpers.aar (alarms, notifications, file sharing).
+        self.Reminders = autoclass("org.emerger.helpers.Reminders")
+        self.ExportProvider = autoclass("org.emerger.helpers.ExportProvider")
 
     # -------------------------------------------------------------- dirs
     def data_dir(self) -> Path:
@@ -159,15 +159,40 @@ class AndroidPlatform(Platform):
         self._handlers[PICK_IMAGE_REQUEST] = handler
         self.activity.startActivityForResult(intent, PICK_IMAGE_REQUEST)
 
-    def set_torch(self, on: bool) -> bool:
+    def set_torch(self, on: bool, camera_widget=None) -> bool:
+        # While the scanner preview is open the camera is held by Kivy, so the
+        # torch must be switched through that camera's own parameters.
         try:
+            core = getattr(camera_widget, "_camera", None)
+            cam = getattr(core, "_android_camera", None)
+            if cam is not None:
+                params = cam.getParameters()
+                modes = params.getSupportedFlashModes()
+                want = "torch" if on else "off"
+                if modes is None or not modes.contains(want):
+                    return False
+                params.setFlashMode(want)
+                cam.setParameters(params)
+                return True
             Context = self.autoclass("android.content.Context")
             cm = self.activity.getSystemService(Context.CAMERA_SERVICE)
             cm.setTorchMode(cm.getCameraIdList()[0], bool(on))
             return True
         except Exception:
-            log.info("Torch unavailable while camera preview is open")
+            log.info("Torch unavailable", exc_info=True)
             return False
+
+    def camera_rotation(self) -> int:
+        """Degrees to rotate the back camera preview for the current display."""
+        try:
+            Camera = self.autoclass("android.hardware.Camera")
+            info = self.autoclass("android.hardware.Camera$CameraInfo")()
+            Camera.getCameraInfo(0, info)
+            rotation = self.activity.getWindowManager().getDefaultDisplay().getRotation()
+            degrees = [0, 90, 180, 270][rotation]
+            return (info.orientation - degrees + 360) % 360
+        except Exception:
+            return 90
 
     # ---------------------------------------------------------- security
     def set_secure_screen(self, on: bool) -> None:
@@ -215,29 +240,61 @@ class AndroidPlatform(Platform):
         self.activity.startActivityForResult(intent, DEVICE_AUTH_REQUEST)
 
     # ---------------------------------------------- notifications/sharing
+    def request_notifications(self) -> None:
+        """Android 13+ needs runtime permission before any notification shows."""
+        try:
+            Build = self.autoclass("android.os.Build$VERSION")
+            if Build.SDK_INT < 33:
+                return
+            from android.permissions import check_permission, request_permissions  # type: ignore
+
+            perm = "android.permission.POST_NOTIFICATIONS"
+            if not check_permission(perm):
+                request_permissions([perm])
+        except Exception:
+            log.exception("notification permission request failed")
+
     def notify(self, title: str, body: str) -> None:
         try:
-            from plyer import notification  # type: ignore
-
-            notification.notify(title=title, message=body, app_name="EMerger Pay", toast=False)
+            self.Reminders.notifyNow(self.activity, 2, title, body)
         except Exception:
             log.exception("notification failed")
 
-    def start_reminder_service(self) -> None:
+    def schedule_alarms(self, alarms) -> None:
+        """Replace all scheduled reminders with ``alarms`` (core.reminders.Alarm)."""
         try:
-            service = self.autoclass("org.emerger.emergerpay.ServiceReminders")
-            service.start(self.activity, "")
+            self.Reminders.cancelAll(self.activity)
+            for a in alarms:
+                self.Reminders.schedule(self.activity, a.id, int(a.when.timestamp() * 1000), a.title, a.body)
         except Exception:
-            log.exception("could not start reminder service")
+            log.exception("could not schedule reminders")
 
-    def share_file(self, path: Path, mime: str) -> None:
-        File = self.autoclass("java.io.File")
-        intent = self.Intent(self.Intent.ACTION_SEND)
-        intent.setType(mime)
-        intent.putExtra(self.Intent.EXTRA_STREAM, self.Uri.fromFile(File(str(path))))
-        intent.addFlags(self.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        String = self.autoclass("java.lang.String")
-        self.activity.startActivity(self.Intent.createChooser(intent, String("Share export")))
+    def share_file(self, path: Path, mime: str) -> str | None:
+        """Save a copy to Downloads and open the share sheet. Returns the Downloads name."""
+        saved = None
+        try:
+            saved = self.ExportProvider.saveToDownloads(self.activity, str(path), mime)
+        except Exception:
+            log.exception("save to Downloads failed")
+        try:
+            uri = self.ExportProvider.uriFor(self.activity, str(path))
+            intent = self.Intent(self.Intent.ACTION_SEND)
+            intent.setType(mime)
+            from jnius import cast  # type: ignore
+
+            intent.putExtra(self.Intent.EXTRA_STREAM, cast("android.os.Parcelable", uri))
+            ClipData = self.autoclass("android.content.ClipData")
+            intent.setClipData(ClipData.newRawUri("", uri))
+            intent.addFlags(self.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            String = self.autoclass("java.lang.String")
+            self.activity.startActivity(self.Intent.createChooser(intent, String("Share export")))
+        except Exception:
+            log.exception("share failed")
+        return saved
+
+    def move_to_background(self) -> bool:
+        self.activity.moveTaskToBack(True)
+        return True
 
     def vibrate(self) -> None:
         try:

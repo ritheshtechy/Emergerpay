@@ -42,8 +42,12 @@ class Platform:
     def pick_image(self, on_picked: Callable[[str | None], None]) -> None:
         raise NotImplementedError
 
-    def set_torch(self, on: bool) -> bool:
+    def set_torch(self, on: bool, camera_widget=None) -> bool:
         return False
+
+    def camera_rotation(self) -> int:
+        """Degrees the camera preview must be rotated to appear upright."""
+        return 0
 
     # ---- security ------------------------------------------------------
     def set_secure_screen(self, on: bool) -> None:
@@ -62,11 +66,19 @@ class Platform:
     def notify(self, title: str, body: str) -> None:
         pass
 
-    def start_reminder_service(self) -> None:
+    def request_notifications(self) -> None:
         pass
 
-    def share_file(self, path: Path, mime: str) -> None:
-        pass
+    def schedule_alarms(self, alarms) -> None:
+        """Hand reminders (core.reminders.Alarm) to the OS so they fire while the app is closed."""
+
+    def share_file(self, path: Path, mime: str) -> str | None:
+        """Share an exported file; returns the name saved in Downloads, if any."""
+        return None
 
     def vibrate(self) -> None:
         pass
+
+    def move_to_background(self) -> bool:
+        """Back pressed on a root screen. Return True if handled (app stays alive)."""
+        return False

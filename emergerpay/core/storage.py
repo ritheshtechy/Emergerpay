@@ -18,7 +18,7 @@ from typing import Iterator
 from .categories import DEFAULT_CATEGORIES
 from .models import Budget, Category, Expense, Payee, Payment, PaymentStatus, User
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -65,7 +65,9 @@ CREATE TABLE IF NOT EXISTS payment (
     initiated_at TEXT NOT NULL,
     resolved_at TEXT,
     raw_qr_hash TEXT DEFAULT '',
-    synced INTEGER DEFAULT 0
+    synced INTEGER DEFAULT 0,
+    raw_qr TEXT DEFAULT '',
+    sent_tr TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_payment_status ON payment(status);
 CREATE INDEX IF NOT EXISTS ix_payment_initiated ON payment(initiated_at);
@@ -132,9 +134,13 @@ class Storage:
     def _migrate(self) -> None:
         with self.tx() as c:
             c.executescript(SCHEMA)
-            row = c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
-            if row is None:
-                c.execute("INSERT INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
+            # v1 -> v2: original QR + the tr actually sent to the UPI app.
+            cols = {r[1] for r in c.execute("PRAGMA table_info(payment)")}
+            for col in ("raw_qr", "sent_tr"):
+                if col not in cols:
+                    c.execute(f"ALTER TABLE payment ADD COLUMN {col} TEXT DEFAULT ''")
+            c.execute("INSERT INTO meta VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (str(SCHEMA_VERSION),))
             if c.execute("SELECT COUNT(*) FROM category").fetchone()[0] == 0:
                 for i, (name, icon, color, business) in enumerate(DEFAULT_CATEGORIES):
                     c.execute(
@@ -328,7 +334,8 @@ class Storage:
             note=r["note"], tr_ref=r["tr_ref"], status=PaymentStatus(r["status"]), upi_txn_id=r["upi_txn_id"],
             upi_app=r["upi_app"], response_code=r["response_code"], failure_reason=r["failure_reason"],
             initiated_at=_dt(r["initiated_at"]), resolved_at=_dt(r["resolved_at"]),
-            raw_qr_hash=r["raw_qr_hash"], synced=bool(r["synced"]),
+            raw_qr_hash=r["raw_qr_hash"], synced=bool(r["synced"]), raw_qr=r["raw_qr"] or "",
+            sent_tr=r["sent_tr"] or "",
             payee_vpa=r["payee_vpa"], payee_name=r["payee_name"],
             category_id=r["category_id"], category_name=r["category_name"] or "",
         )
@@ -338,9 +345,9 @@ class Storage:
         with self.tx() as c:
             cur = c.execute(
                 "INSERT INTO payment(payee_id, amount, currency, note, tr_ref, status, upi_app,"
-                " initiated_at, raw_qr_hash, synced) VALUES (?,?,?,?,?,?,?,?,?,0)",
+                " initiated_at, raw_qr_hash, synced, raw_qr, sent_tr) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)",
                 (p.payee_id, f"{p.amount:.2f}", p.currency, p.note, p.tr_ref, p.status.value,
-                 p.upi_app, _iso(p.initiated_at), p.raw_qr_hash),
+                 p.upi_app, _iso(p.initiated_at), p.raw_qr_hash, p.raw_qr, p.sent_tr),
             )
         return self.get_payment(cur.lastrowid)  # type: ignore[return-value]
 

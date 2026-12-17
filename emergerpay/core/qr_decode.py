@@ -42,6 +42,13 @@ def decode_rgba(pixels: bytes, width: int, height: int) -> list[str]:
     return decode_pil(Image.frombytes("RGBA", (width, height), pixels))
 
 
+def decode_gray(data: bytes, width: int, height: int) -> list[str]:
+    """Decode a grayscale frame, e.g. the Y plane of an Android NV21 camera frame."""
+    from PIL import Image
+
+    return decode_pil(Image.frombytes("L", (width, height), bytes(data[: width * height])))
+
+
 def decode_file(path: str | Path) -> list[str]:
     from PIL import Image
 

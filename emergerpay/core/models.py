@@ -88,6 +88,8 @@ class Payment:
     resolved_at: datetime | None = None
     raw_qr_hash: str = ""
     synced: bool = False
+    raw_qr: str = ""       # original QR text, so a retry sends exactly the same QR
+    sent_tr: str = ""      # the tr we sent to the UPI app ("" when none was sent)
     # Joined, read-only convenience fields.
     payee_vpa: str = ""
     payee_name: str = ""

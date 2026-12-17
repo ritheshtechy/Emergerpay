@@ -16,7 +16,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 VPA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-_]{1,255}@[A-Za-z][A-Za-z0-9.\-]{1,63}$")
 MCC_RE = re.compile(r"^\d{4}$")
@@ -222,6 +222,63 @@ def build_pay_uri(
         return f"upi://pay?{query}"
     # App-specific schemes used on iOS (PRD section 5).
     return f"{scheme}://upi/pay?{query}" if scheme in ("gpay", "tez") else f"{scheme}://pay?{query}"
+
+
+def _raw_segments(raw: str) -> list[tuple[str, str]]:
+    """Query params of a upi:// URI exactly as written (still URL-encoded).
+
+    Values are kept verbatim: re-encoding would corrupt signatures (a ``+``
+    in base64 would turn into a space).
+    """
+    if not raw or not raw.strip().lower().startswith("upi:"):
+        return []
+    out = []
+    for seg in urlsplit(raw.strip()).query.split("&"):
+        if seg:
+            k, _, v = seg.partition("=")
+            out.append((k, v))
+    return out
+
+
+def _enc(v: str) -> str:
+    return quote(v, safe="@.-_")
+
+
+def build_intent_uri(payload: UPIPayload, amount: Decimal | str, note: str = "",
+                     our_tr: str = "") -> tuple[str, str]:
+    """Build the deep link for a payment; returns ``(uri, tr_sent)``.
+
+    * Person-to-person: only ``pa, pn, am, cu, tn``. Several UPI apps refuse
+      P2P intents that carry merchant fields such as ``tr`` or ``mc``.
+    * Merchant QR: every original parameter goes through byte-for-byte. The
+      merchant's own ``tr`` (their order id) is kept and ours is added only
+      when the QR has none. A signed QR (``sign=``) gets nothing added except
+      the amount, and only when the QR has no amount of its own.
+    """
+    amt = f"{parse_amount(amount):.2f}"
+    note = clean_note(note)
+    if not payload.is_merchant:
+        params = [("pa", payload.pa), ("pn", payload.pn or payload.pa), ("am", amt), ("cu", "INR")]
+        if note:
+            params.append(("tn", note))
+        return "upi://pay?" + "&".join(f"{k}={_enc(v)}" for k, v in params), ""
+
+    segs = _raw_segments(payload.raw)
+    if not segs:
+        segs = [("pa", _enc(payload.pa)), ("pn", _enc(payload.pn or payload.pa)), ("mc", _enc(payload.mc))]
+    low = {k.lower(): v for k, v in segs}
+    signed = "sign" in low
+    if not low.get("am"):
+        segs = [(k, v) for k, v in segs if k.lower() != "am"] + [("am", amt)]
+    if not signed:
+        if "cu" not in low:
+            segs.append(("cu", "INR"))
+        if note and not low.get("tn"):
+            segs = [(k, v) for k, v in segs if k.lower() != "tn"] + [("tn", _enc(note))]
+        if not low.get("tr") and our_tr:
+            segs = [(k, v) for k, v in segs if k.lower() != "tr"] + [("tr", our_tr)]
+    tr_sent = unquote(next((v for k, v in segs if k.lower() == "tr"), ""))
+    return "upi://pay?" + "&".join(f"{k}={v}" for k, v in segs), tr_sent
 
 
 def parse_upi_response(response: str | None) -> dict[str, str]:

@@ -42,6 +42,18 @@ class AppLock:
     def biometric(self) -> bool:
         return self.db.get_setting("lock_biometric") == "1"
 
+    @property
+    def pin_length(self) -> int:
+        """Digits in the PIN, or 0 if unknown (a PIN set before lengths were stored)."""
+        return int(self.db.get_setting("lock_len", "0") or 0)
+
+    def matches(self, pin: str) -> bool:
+        """Check a PIN without counting a failed attempt."""
+        if not self.enabled:
+            return True
+        salt = bytes.fromhex(self.db.get_setting("lock_salt") or "")
+        return hmac.compare_digest(_hash(pin, salt), self.db.get_setting("lock_hash") or "")
+
     def set_biometric(self, on: bool) -> None:
         self.db.set_setting("lock_biometric", "1" if on else "0")
 
@@ -50,10 +62,11 @@ class AppLock:
         salt = secrets.token_bytes(16)
         self.db.set_setting("lock_salt", salt.hex())
         self.db.set_setting("lock_hash", _hash(pin, salt))
+        self.db.set_setting("lock_len", str(len(pin)))
         self.db.set_setting("lock_failures", "0")
 
     def disable(self) -> None:
-        for k in ("lock_salt", "lock_hash", "lock_failures", "lock_until", "lock_biometric"):
+        for k in ("lock_salt", "lock_hash", "lock_failures", "lock_until", "lock_biometric", "lock_len"):
             self.db.set_setting(k, None)
 
     def locked_out_for(self) -> int:
@@ -65,9 +78,8 @@ class AppLock:
             return True
         if self.locked_out_for():
             return False
-        salt = bytes.fromhex(self.db.get_setting("lock_salt") or "")
-        ok = hmac.compare_digest(_hash(pin, salt), self.db.get_setting("lock_hash") or "")
-        if ok:
+        if self.matches(pin):
+            self.db.set_setting("lock_len", str(len(pin)))
             self.db.set_setting("lock_failures", "0")
             return True
         fails = int(self.db.get_setting("lock_failures", "0") or 0) + 1

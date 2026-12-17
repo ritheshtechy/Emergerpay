@@ -16,7 +16,7 @@ from .models import Category, Expense, Payee, Payment, PaymentStatus
 from .status import NextStep, Resolution, UserAnswer, resolve_upi_result, resolve_user_answer
 from .storage import Storage
 from .upi import (
-    UPIPayload, build_pay_uri, clean_note, format_inr, new_tr_ref, parse_amount, parse_upi_qr,
+    UPIPayload, build_intent_uri, clean_note, format_inr, new_tr_ref, parse_amount, parse_upi_qr,
 )
 
 DUPLICATE_WINDOW = timedelta(minutes=2)
@@ -125,19 +125,14 @@ class PaymentService:
             raise ValueError(blocking[0].message)
         payee = self.db.upsert_payee(payload.pa, payload.pn, payload.mc)
         note = clean_note(note) or payload.tn
+        tr_ref = new_tr_ref()
+        uri, sent_tr = build_intent_uri(payload, amt, note, our_tr=tr_ref)
         payment = self.db.create_payment(Payment(
-            id=None, payee_id=payee.id, amount=amt, tr_ref=new_tr_ref(), note=note,  # type: ignore[arg-type]
+            id=None, payee_id=payee.id, amount=amt, tr_ref=tr_ref, note=note,  # type: ignore[arg-type]
             upi_app=upi_app, raw_qr_hash=payload.raw_hash, initiated_at=self.now(),
+            raw_qr=payload.raw if payload.raw.lower().startswith("upi:") else "", sent_tr=sent_tr,
         ))
-        return PaymentIntent(payment=payment, uri=self.intent_uri(payment, payload))
-
-    def intent_uri(self, payment: Payment, payload: UPIPayload | None = None, scheme: str = "upi") -> str:
-        payee = self.db.get_payee(payment.payee_id)
-        assert payee is not None
-        return build_pay_uri(
-            pa=payee.vpa, pn=payee.display_name, amount=payment.amount, tr=payment.tr_ref,
-            note=payment.note, mc=payee.mcc, scheme=scheme, url=payload.url if payload else "",
-        )
+        return PaymentIntent(payment=payment, uri=uri)
 
     def pay_payee(self, payee_id: int, amount: str | Decimal, note: str = "", upi_app: str = "") -> PaymentIntent:
         """FR-24: pay a saved payee without scanning."""
@@ -153,17 +148,25 @@ class PaymentService:
         old = self._get(payment_id)
         if old.status is not PaymentStatus.FAILED:
             raise ValueError("Only failed payments can be retried")
+        return self.create_pending(self.retry_payload(old), old.amount, old.note, upi_app or old.upi_app)
+
+    def retry_payload(self, old: Payment) -> UPIPayload:
+        """The payload to pay again: the original QR when we have it, else the payee."""
+        if old.raw_qr:
+            try:
+                return parse_upi_qr(old.raw_qr)
+            except ValueError:
+                pass
         payee = self.db.get_payee(old.payee_id)
         assert payee is not None
-        payload = UPIPayload(pa=payee.vpa, pn=payee.display_name, mc=payee.mcc, am=old.amount,
-                             raw=f"retry:{old.tr_ref}")
-        return self.create_pending(payload, old.amount, old.note, upi_app or old.upi_app)
+        return UPIPayload(pa=payee.vpa, pn=payee.display_name, mc=payee.mcc, am=old.amount,
+                          raw=f"retry:{old.tr_ref}")
 
     # ---------------------------------------------------------- 6: return
     def handle_upi_result(self, payment_id: int, response, *, platform: str = "android",
                           activity_cancelled: bool = False) -> Resolution:
         p = self._get(payment_id)
-        res = resolve_upi_result(response, expected_tr_ref=p.tr_ref, platform=platform,
+        res = resolve_upi_result(response, expected_tr_ref=p.sent_tr, platform=platform,
                                  activity_cancelled=activity_cancelled)
         if res.status is PaymentStatus.UNKNOWN:
             # Keep it open but remember what the app told us.

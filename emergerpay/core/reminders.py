@@ -45,3 +45,39 @@ def due_reminders(svc: PaymentService) -> list[Reminder]:
         out.append(Reminder(f"pending-{p.id}", "Did your payment go through?",
                             f"{format_inr(p.amount)} to {p.payee_name or p.payee_vpa} is still pending.", when))
     return out
+
+
+@dataclass(frozen=True)
+class Alarm:
+    """A notification for the OS to post at ``when``, even if the app is closed."""
+
+    id: int
+    title: str
+    body: str
+    when: datetime
+
+
+UNCATEGORIZED_ALARM_ID = 1
+PENDING_ALARM_BASE = 1000
+
+
+def next_alarms(svc: PaymentService) -> list[Alarm]:
+    """Alarms to hand to the OS scheduler (Android AlarmManager).
+
+    Always in the future: today's daily reminder moves to tomorrow once its
+    time has passed, and an overdue pending re-ask is pushed an hour ahead.
+    """
+    now = svc.now()
+    out: list[Alarm] = []
+    for r in due_reminders(svc):
+        when = r.when
+        if r.key == "uncategorized":
+            if when <= now:
+                when += timedelta(days=1)
+            out.append(Alarm(UNCATEGORIZED_ALARM_ID, r.title, r.body, when))
+        else:
+            if when <= now + timedelta(minutes=1):
+                when = now + timedelta(hours=1)
+            pid = int(r.key.split("-", 1)[1])
+            out.append(Alarm(PENDING_ALARM_BASE + pid, r.title, r.body, when))
+    return out

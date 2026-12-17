@@ -59,5 +59,10 @@ class DesktopPlatform(Platform):
         except Exception:  # pragma: no cover
             pass
 
-    def share_file(self, path: Path, mime: str) -> None:
+    def schedule_alarms(self, alarms) -> None:
+        for a in alarms:
+            log.info("reminder %s at %s: %s", a.id, a.when, a.title)
+
+    def share_file(self, path: Path, mime: str) -> str | None:
         log.info("Exported %s", path)
+        return None

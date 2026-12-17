@@ -20,6 +20,7 @@ from kivy.uix.popup import Popup
 from kivy.uix.widget import Widget
 
 from . import theme as T
+from .keys import keypad_append
 
 Builder.load_string(r"""
 #:import T emergerpay.ui.theme
@@ -343,22 +344,7 @@ class Keypad(BoxLayout):
             self.add_widget(line)
 
     def press(self, key: str) -> None:
-        v = self.value
-        if key == "<":
-            v = v[:-1]
-        elif key == "":
-            return
-        elif key == ".":
-            if not self.decimals or "." in v:
-                return
-            v = (v or "0") + "."
-        else:
-            if "." in v and len(v.split(".")[1]) >= 2:
-                return
-            if len(v.replace(".", "")) >= self.max_len:
-                return
-            v = key if v == "0" else v + key
-        self.value = v
+        self.value = keypad_append(self.value, key, decimals=self.decimals, max_len=self.max_len)
 
 
 class Toast(Label):

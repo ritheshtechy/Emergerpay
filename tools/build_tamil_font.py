@@ -7,7 +7,6 @@ has no Latin glyphs, so the Tamil UI needs one font that covers both.
     python tools/build_tamil_font.py
 """
 
-import os
 import sys
 import tempfile
 from pathlib import Path

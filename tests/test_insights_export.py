@@ -7,7 +7,7 @@ from emergerpay.core.export import export_csv, export_pdf
 from emergerpay.core.insights import budget_alerts, month_bounds, monthly_summary, shift_month
 from emergerpay.core.reminders import due_reminders
 from emergerpay.core.security import AppLock
-from tests.conftest import FIXED_QR, MERCHANT_QR
+from tests.conftest import FIXED_QR
 from tests.test_service import pay
 
 import pytest
@@ -89,3 +89,56 @@ def test_export_pdf_pillow_fallback(svc, db, tmp_path):
     pdf = _export_pdf_pillow(db, datetime(2026, 12, 1), datetime(2027, 1, 1), tmp_path / "p.pdf")
     data = pdf.read_bytes()
     assert data[:4] == b"%PDF" and b"/Count 2" in data
+
+
+def test_lock_pin_length_and_partial_entries(db):
+    lock = AppLock(db, clock=lambda: 1000.0)
+    lock.set_pin("482613")
+    assert lock.pin_length == 6
+    assert not lock.matches("4826") and lock.matches("482613")
+    assert db.get_setting("lock_failures") == "0"     # matches() never counts failures
+    db.set_setting("lock_len", None)                  # PIN set by an older version
+    assert lock.pin_length == 0
+    assert lock.verify("482613") and lock.pin_length == 6
+
+
+def test_next_alarms_are_in_the_future(svc, db, clock):
+    from emergerpay.core.reminders import UNCATEGORIZED_ALARM_ID, next_alarms
+
+    pay(svc)                 # uncategorized
+    i2, _ = pay(svc, resp=None)
+    clock.t = clock.t.replace(hour=22)   # after the 21:00 daily slot
+    alarms = {a.id: a for a in next_alarms(svc)}
+    assert alarms[UNCATEGORIZED_ALARM_ID].when.day == clock.t.day + 1
+    assert alarms[UNCATEGORIZED_ALARM_ID].when.hour == 21
+    pending = alarms[1000 + i2.payment.id]
+    assert pending.when > clock.t
+
+
+def test_decode_gray_frame_roundtrip():
+    import qrcode
+    import pytest
+    from emergerpay.core.qr_decode import DecoderUnavailable, decode_gray
+
+    img = qrcode.make("upi://pay?pa=x.y@okaxis&pn=X").get_image().convert("L").resize((480, 480))
+    nv21 = img.tobytes() + bytes(480 * 240)  # Y plane followed by the UV plane
+    try:
+        assert decode_gray(nv21, 480, 480) == ["upi://pay?pa=x.y@okaxis&pn=X"]
+    except DecoderUnavailable:
+        pytest.skip("no QR decoder library installed here")
+
+
+def test_keypad_keeps_leading_zero_for_pins_only():
+    from emergerpay.ui.keys import keypad_append
+
+    def typed(keys, **kw):
+        v = ""
+        for k in keys:
+            v = keypad_append(v, k, **kw)
+        return v
+
+    assert typed("042613", decimals=False, max_len=6) == "042613"
+    assert typed("0426139", decimals=False, max_len=6) == "042613"
+    assert typed("007.5") == "7.5"
+    assert typed("12.345") == "12.34"
+    assert typed("1..2<") == "1."

@@ -19,7 +19,7 @@ from .. import APP_NAME
 from ..core.export import export_csv, export_pdf
 from ..core.insights import budget_alerts, month_bounds, month_key, shift_month
 from ..core.models import User
-from ..core.reminders import due_reminders
+from ..core.reminders import next_alarms
 from ..core.security import AppLock
 from ..core.service import PaymentService, ScanResult
 from ..core.status import NextStep
@@ -41,6 +41,7 @@ log = logging.getLogger("emergerpay")
 
 DEFAULT_API = os.environ.get("EMP_API_URL", "http://127.0.0.1:8000")
 LOCK_AFTER_SECONDS = 60
+REASK_AFTER_SECONDS = 30 * 60   # after "Not sure", don't ask again on every app open
 FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 
 
@@ -62,6 +63,8 @@ class EMergerPayApp(App):
 
     def build(self):
         Window.clearcolor = T.BG
+        # Pan the screen so the focused text box stays above the phone keyboard.
+        Window.softinput_mode = "below_target"
         self.platform = get_platform()
         data_dir = self.platform.data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -77,6 +80,7 @@ class EMergerPayApp(App):
         self.detail_id: int | None = None
         self.stack: list[str] = []
         self.locked = False
+        self._before_lock: str | None = None
         self._paused_at: float | None = None
         self.compromised_warning = self.platform.is_device_compromised()
 
@@ -93,6 +97,7 @@ class EMergerPayApp(App):
         return self.sm
 
     def on_start(self):
+        self.platform.request_notifications()
         if self.db.get_user() is None and self.db.get_setting("offline_mode") != "1":
             self.go("login", root=True)
         elif self.lock.enabled:
@@ -130,9 +135,26 @@ class EMergerPayApp(App):
         return True
 
     def _on_key(self, window, key, *args):
-        if key == 27:  # Android back / Esc
-            return self.go_back()
-        return False
+        if key != 27:  # 27 = Android back / Esc
+            return False
+        from kivy.uix.modalview import ModalView
+
+        from .simulator import UPISimulator
+
+        # Back closes the top dialog or sheet first.
+        for w in Window.children:
+            if isinstance(w, ModalView):
+                if not isinstance(w, UPISimulator):
+                    if hasattr(w, "skip"):
+                        w.skip()
+                    else:
+                        w.dismiss()
+                return True
+        if self.go_back():
+            return True
+        # On a root screen: leave the app running in the background like other
+        # Android apps, instead of letting Kivy kill it.
+        return self.platform.move_to_background()
 
     # ---------------------------------------------------------- login/lock
     def logged_in(self, mobile: str, name: str, token: str) -> None:
@@ -150,13 +172,20 @@ class EMergerPayApp(App):
         self.enter_home()
 
     def show_lock(self) -> None:
+        if self.sm.current not in ("lock", "login"):
+            self._before_lock = self.sm.current
         self.locked = True
         self.sm.transition = NoTransition()
         self.sm.current = "lock"
 
     def unlocked(self) -> None:
         self.locked = False
+        prev, self._before_lock = self._before_lock, None
         if self.flow.awaiting_upi:
+            return
+        if prev and prev not in ("home",):
+            self.sm.transition = NoTransition()
+            self.sm.current = prev   # back to where the user was
             return
         self.enter_home()
 
@@ -166,9 +195,15 @@ class EMergerPayApp(App):
 
     def check_open_payments(self) -> None:
         """FR-14: restore a payment left Pending (e.g. app killed during the UPI trip)."""
+        import time
+
         open_ = self.svc.open_payments()
-        if open_ and not self.flow.awaiting_upi:
-            self.ask_status(open_[0].id)
+        if not open_ or self.flow.awaiting_upi:
+            return
+        last = float(self.db.get_setting("status_asked_at", "0") or 0)
+        if time.time() - last < REASK_AFTER_SECONDS:
+            return  # the Home banner still shows it; don't force the question every time
+        self.ask_status(open_[0].id)
 
     # --------------------------------------------------------- scan -> pay
     def handle_qr_text(self, text: str) -> None:
@@ -208,6 +243,8 @@ class EMergerPayApp(App):
 
     def launch_payment(self) -> None:
         f = self.flow
+        if f.awaiting_upi or f.scan is None:
+            return  # already handed off; a second tap must not start a second payment
         try:
             intent = self.svc.create_pending(f.scan.payload, f.amount_text, f.note, upi_app=f.upi_app)
         except ValueError as e:
@@ -246,9 +283,12 @@ class EMergerPayApp(App):
         self.go("status_check", root=True)
 
     def answer_status(self, payment_id: int, answer: str) -> None:
+        import time
+
         res = self.svc.user_answer(payment_id, answer)
         self.sync_soon()
         if res.next_step is NextStep.ASK_USER:
+            self.db.set_setting("status_asked_at", str(time.time()))
             toast("Okay, we'll ask you again later.")
             remaining = [p for p in self.svc.open_payments() if p.id != payment_id]
             self.flow.payment_id = None
@@ -271,10 +311,16 @@ class EMergerPayApp(App):
                 Clock.schedule_once(lambda dt: self.open_category_sheet(payment_id), 0.25)
 
     def retry_payment(self, payment_id: int) -> None:
+        """FR-15: same payee, same amount, same QR, one tap: straight to confirm."""
         old = self.db.get_payment(payment_id)
         if not old:
             return
-        self.pay_saved_payee(old.payee_id, old.amount)
+        payload = self.svc.retry_payload(old)
+        self.flow = Flow(scan=ScanResult(payload=payload, payee=self.db.get_payee(old.payee_id)),
+                         amount_text=f"{old.amount:.2f}", note=old.note,
+                         upi_app=old.upi_app or self.db.get_setting("preferred_upi_app", "") or "")
+        self.flow.amount_warnings = self.svc.amount_warnings(payload, old.amount)
+        self.go("confirm")
 
     # ---------------------------------------------------------- categorize
     def open_category_sheet(self, payment_id: int) -> None:
@@ -337,16 +383,12 @@ class EMergerPayApp(App):
     def report_payee(self, vpa: str) -> None:
         def do():
             self.db.set_payee_flagged(vpa, True)
-            try:
-                if self.api.token:
-                    self.api.report(vpa, "reported from app")
-                toast("Thanks. We'll warn you before paying this UPI ID again.")
-            except OfflineError:
-                toast("Saved locally; report will be sent when online.")
-            except APIError as e:
-                toast(str(e))
+            toast("Thanks. We'll warn you before paying this UPI ID again.")
             if self.sm.current == "detail":
                 self.sm.get_screen("detail").refresh()
+            if self.api.token:
+                self.run_bg(lambda: self.api.report(vpa, "reported from app"),
+                            on_err=lambda e: log.info("report not sent: %s", e))
 
         confirm_dialog("Report UPI ID?", f"Report [b]{vpa}[/b] as suspicious? Other users will be warned "
                        "if several people report it.", do, yes="Report", danger=True)
@@ -372,21 +414,26 @@ class EMergerPayApp(App):
             log.exception("export failed")
             toast(f"Export failed: {e}")
             return
-        toast(f"Saved {path}")
-        self.platform.share_file(path, "text/csv" if fmt == "csv" else "application/pdf")
+        saved = self.platform.share_file(path, "text/csv" if fmt == "csv" else "application/pdf")
+        toast(f"Saved to Downloads/EMerger Pay/{saved}" if saved else f"Saved {path}", duration=4)
 
     def delete_all_data(self) -> None:
         user = self.db.get_user()
         if user and user.server_token:
-            try:
-                self.api.delete_account()
-            except OfflineError:
-                toast("You're offline. Connect to the internet to delete server data too.")
-                return
-            except APIError as e:
-                if e.status != 401:
+            def failed(e):
+                if isinstance(e, APIError) and e.status == 401:
+                    self._wipe_local()   # session already gone on the server
+                elif isinstance(e, OfflineError):
+                    toast("You're offline. Connect to the internet to delete server data too.")
+                else:
                     toast(str(e))
-                    return
+
+            toast("Deleting your data...")
+            self.run_bg(self.api.delete_account, on_ok=lambda _: self._wipe_local(), on_err=failed)
+            return
+        self._wipe_local()
+
+    def _wipe_local(self) -> None:
         self.db.wipe_all()
         self.lock.disable()
         self.api.token = ""
@@ -395,16 +442,44 @@ class EMergerPayApp(App):
         self.go("login", root=True)
 
     def logout(self) -> None:
-        try:
-            self.api.logout()
-        except APIError:
-            pass
+        if self.api.token:
+            token_client = APIClient(self.api.base_url, token=self.api.token)
+            self.run_bg(token_client.logout, on_err=lambda e: None)
         user = self.db.get_user()
         if user:
             user.server_token = ""
             self.db.save_user(user)
         self.api.token = ""
         self.go("login", root=True)
+
+    # ------------------------------------------------------------ networking
+    def run_bg(self, fn, on_ok=None, on_err=None) -> None:
+        """Run a blocking call (network) off the UI thread; callbacks run on the UI thread.
+
+        Network calls on the UI thread froze the app for up to the 10 s timeout,
+        which Android reports as "app isn't responding".
+        """
+        def work():
+            try:
+                out = fn()
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                if on_err:
+                    Clock.schedule_once(lambda dt, e=e: on_err(e), 0)
+                else:
+                    log.exception("background call failed")
+                return
+            if on_ok:
+                Clock.schedule_once(lambda dt: on_ok(out), 0)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_api_url(self, url: str) -> str:
+        url = url.strip().rstrip("/")
+        if url and "://" not in url:
+            url = "https://" + url
+        self.db.set_setting("api_url", url or None)
+        self.api.base_url = url or DEFAULT_API
+        return self.api.base_url
 
     # ----------------------------------------------------------------- sync
     def sync_soon(self) -> None:
@@ -450,8 +525,7 @@ class EMergerPayApp(App):
         import time
 
         self._paused_at = time.time()
-        if not self.flow.awaiting_upi:
-            self.platform.start_reminder_service()
+        self.schedule_reminders()
         return True
 
     def on_resume(self):
@@ -464,23 +538,19 @@ class EMergerPayApp(App):
             # Android normally delivers onActivityResult before onResume. If
             # nothing arrives (some apps, or iOS), fall back to asking the user.
             Clock.schedule_once(self._resume_without_result, 2.0)
-        else:
-            self._notify_due()
-            if self.sm.current in ("home",):
-                self.sm.get_screen("home").refresh()
+        elif self.sm.current in ("home",):
+            self.sm.get_screen("home").refresh()
 
     def _resume_without_result(self, dt):
         if self.flow.awaiting_upi:
             self.on_upi_result(None, True)
 
-    def _notify_due(self):
-        now = self.svc.now()
-        for r in due_reminders(self.svc):
-            if r.when <= now and r.key == "uncategorized":
-                tag = now.strftime("%Y%m%d")
-                if self.db.get_setting("last_unc_reminder") != tag:
-                    self.db.set_setting("last_unc_reminder", tag)
-                    self.platform.notify(r.title, r.body)
+    def schedule_reminders(self) -> None:
+        """Hand the current reminders to the OS so they fire while the app is closed."""
+        try:
+            self.platform.schedule_alarms(next_alarms(self.svc))
+        except Exception:  # never let a reminder problem break the app
+            log.exception("scheduling reminders failed")
 
     def on_stop(self):
         self.db.close()

@@ -18,8 +18,6 @@ android.presplash_color = #0f6b5c
 orientation = portrait
 fullscreen = 0
 
-# Background reminders (daily uncategorized reminder, pending payment re-asks).
-services = Reminders:emergerpay/platform/reminder_service.py
 
 android.permissions = CAMERA, INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS, VIBRATE, FOREGROUND_SERVICE
 android.api = 34
@@ -31,6 +29,9 @@ android.archs = arm64-v8a, armeabi-v7a
 android.allow_backup = False
 # <queries> so Android 11+ lets us list installed UPI apps
 android.extra_manifest_xml = ./android/extra_manifest.xml
+# Java helpers: reminder alarms + notifications, export sharing (built by android/helpers/build.sh)
+android.add_aars = android/emergerpay-helpers.aar
+android.add_gradle_repositories = flatDir { dirs 'libs' }
 android.accept_sdk_license = True
 android.enable_androidx = True
 
