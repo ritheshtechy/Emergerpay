@@ -244,6 +244,21 @@ def _enc(v: str) -> str:
     return quote(v, safe="@.-_")
 
 
+# UPI IDs of small "QR-only" merchants. NPCI rules let these be paid only by
+# scanning their QR inside a UPI app; a payment link from another app is
+# refused ("payment through a link is not allowed for this merchant").
+QR_ONLY_PATTERNS = [
+    re.compile(r"^q\d{6,}@ybl$", re.I),               # PhonePe small merchants (Q338515422@ybl)
+    re.compile(r"^paytmqr[\w.\-]*@paytm$", re.I),      # Paytm QR merchants
+    re.compile(r"^bharatpe[\w.\-]*@[\w.]+$", re.I),     # BharatPe merchants
+]
+
+
+def is_qr_only_merchant(vpa: str) -> bool:
+    """True for UPI IDs that, by their format, belong to QR-only small merchants."""
+    return any(p.match((vpa or "").strip()) for p in QR_ONLY_PATTERNS)
+
+
 def build_intent_uri(payload: UPIPayload, amount: Decimal | str) -> tuple[str, str]:
     """Build the deep link handed to the UPI app; returns ``(uri, tr_sent)``.
 

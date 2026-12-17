@@ -378,7 +378,8 @@ def _():
 def _():
     screen_is("confirm")
     expect_text("₹75.00")
-    tap("Pay with UPI app")
+    expect_text("declined an automatic payment to this payee before")   # learned from the decline
+    tap("Try automatic hand-off instead")
 
 
 @step("retry succeeds", 1.0)
@@ -392,6 +393,31 @@ def _():
     assert "sign=MEUCIQC+a/b=" in p.raw_qr and p.sent_tr == "ORD123"
     tap("Skip")
     tap("Done")
+
+
+# ------------------------------------- QR-only small merchant (PhonePe Q...)
+@step("QR-only merchant: scan-only guidance, no hand-off first")
+def _():
+    app.handle_qr_text("upi://pay?pa=Q338515422@ybl&pn=Asma%20briyani%20king&mc=5812&am=1.00")
+    expect_text("Pay by QR scan only")
+    tap("Continue")
+    screen_is("confirm")
+    expect_text("allow to be paid only by scanning its QR")
+    tap("Pay in your UPI app")
+
+
+@step("QR-only merchant: sheet says scan the QR")
+def _():
+    expect_text("Paying by UPI ID or link isn't allowed")
+    assert find("Open app") is not None
+    tap("Cancel")
+
+
+@step("QR-only merchant: back home", 0.6)
+def _():
+    back()
+    back()
+    screen_is("home")
 
 
 # ------------------------------------------------ person QR, failure

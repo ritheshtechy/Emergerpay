@@ -52,8 +52,15 @@ class PayDirectSheet(BottomSheet):
         card.add_widget(copy)
         box.add_widget(card)
 
-        box.add_widget(muted("In the UPI app, scan the same QR (from your gallery or camera), or choose "
-                             "Pay UPI ID and paste the copied ID. Then come back here."))
+        scan_only = p.is_merchant and a.svc.direct_payment_reason(p) in ("qr_only", "declined_before")
+        if scan_only:
+            steps = ("[b]How to pay:[/b] in the UPI app tap [b]Scan[/b] and scan this merchant's QR. If you used a "
+                     "photo, tap the gallery icon on the scanner and pick the same photo. Paying by UPI ID or "
+                     "link isn't allowed for this merchant. Then come back here.")
+        else:
+            steps = ("[b]How to pay:[/b] in the UPI app scan the same QR (camera, or the gallery icon on the "
+                     "scanner for a photo), or choose Pay UPI ID and paste the copied ID. Then come back here.")
+        box.add_widget(muted(steps))
         if self.apps:
             box.add_widget(txt("[b]Open[/b]"))
             chips = StackLayout(size_hint_y=None, spacing=dp(8))
@@ -64,7 +71,7 @@ class PayDirectSheet(BottomSheet):
                 c.bind(on_release=lambda ch: setattr(self, "choice", ch.value))
                 chips.add_widget(c)
             box.add_widget(chips)
-            go = AppButton(text="Copy UPI ID and open app")
+            go = AppButton(text="Open app" if scan_only else "Copy UPI ID and open app")
             go.bind(on_release=lambda *_: self.go())
             box.add_widget(go)
         else:

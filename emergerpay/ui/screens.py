@@ -648,6 +648,8 @@ class AmountScreen(BaseScreen):
         tags = BoxLayout(size_hint_y=None, height=dp(24), spacing=dp(6))
         if payload.is_merchant:
             tags.add_widget(Badge(text="Merchant", fg=T.OK, bg=T.OK_BG))
+            if a.svc.direct_payment_reason(payload) == "qr_only":
+                tags.add_widget(Badge(text="Pay by QR scan only", fg=T.WARN, bg=T.WARN_BG))
         else:
             tags.add_widget(Badge(text="Personal UPI ID", fg=T.MUTED, bg=T.LINE))
         if scan.payee:
@@ -769,7 +771,8 @@ class ConfirmScreen(BaseScreen):
             Clock.schedule_once(lambda dt: setattr(btn, "disabled", False), 3)
             a.launch_payment()
 
-        if p.is_merchant:
+        reason = a.svc.direct_payment_reason(p)
+        if reason is None:
             direct = AppButton(text="UPI app declines it? Pay directly in the UPI app",
                                bg=(0, 0, 0, 0), fg=T.BRAND, font_size=T.FONT_SM)
             direct.bind(on_release=lambda *_: a.open_pay_direct())
@@ -779,10 +782,18 @@ class ConfirmScreen(BaseScreen):
         else:
             # Google Pay and PhonePe usually refuse person-to-person payments
             # started by another app, so paying inside the UPI app comes first.
+            why = {
+                "person": "This is a person's UPI ID. Google Pay and PhonePe usually decline person-to-person "
+                          "payments started from another app, so you'll pay inside your UPI app and we'll "
+                          "record it here.",
+                "qr_only": "This is a small merchant that UPI rules allow to be paid only by scanning its QR "
+                           "inside a UPI app (a link from another app is refused). You'll scan it in your UPI "
+                           "app and we'll record it here.",
+                "declined_before": "Your UPI app declined an automatic payment to this payee before, so you'll "
+                                   "pay inside your UPI app and we'll record it here.",
+            }[reason]
             note = Card(bg=T.BRAND_BG, border=T.BRAND)
-            note.add_widget(muted("This is a person's UPI ID. Google Pay and PhonePe usually decline person-to-"
-                                  "person payments started from another app, so you'll pay inside your UPI app "
-                                  "and we'll record it here.", color=T.BRAND_DARK))
+            note.add_widget(muted(why, color=T.BRAND_DARK))
             b.add_widget(note)
             auto = AppButton(text="Try automatic hand-off instead", bg=(0, 0, 0, 0), fg=T.MUTED,
                              font_size=T.FONT_SM)

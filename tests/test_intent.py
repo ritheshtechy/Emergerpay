@@ -97,3 +97,24 @@ def test_migrates_v1_database(tmp_path):
     assert p.amount == Decimal("5.00") and p.raw_qr == "" and p.sent_tr == ""
     assert s.get_setting("x") is None
     s.close()
+
+
+def test_qr_only_merchants_recognised():
+    from emergerpay.core.upi import is_qr_only_merchant
+
+    for vpa in ("Q338515422@ybl", "q123456789@ybl", "paytmqr281005050101abcd@paytm", "bharatpe.0812345@fbpe"):
+        assert is_qr_only_merchant(vpa), vpa
+    for vpa in ("teastall@okaxis", "quickmart@ybl", "9876543210@ybl", "shop.biz@ybl"):
+        assert not is_qr_only_merchant(vpa), vpa
+
+
+def test_direct_payment_reason(svc, db):
+    phonepe_small = "upi://pay?pa=Q338515422@ybl&pn=Asma%20briyani%20king&mc=5812&mode=02"
+    assert svc.direct_payment_reason(parse_upi_qr(PERSON_QR)) == "person"
+    assert svc.direct_payment_reason(parse_upi_qr(phonepe_small)) == "qr_only"
+    merchant = parse_upi_qr(MERCHANT_QR)
+    assert svc.direct_payment_reason(merchant) is None
+    # A failed hand-off is remembered: next time pay inside the UPI app first.
+    intent = svc.create_pending(merchant, "20")
+    svc.handle_upi_result(intent.payment.id, "Status=FAILURE")
+    assert svc.direct_payment_reason(parse_upi_qr(MERCHANT_QR)) == "declined_before"

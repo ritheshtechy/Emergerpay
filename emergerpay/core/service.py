@@ -16,7 +16,7 @@ from .models import Category, Expense, Payee, Payment, PaymentStatus
 from .status import NextStep, Resolution, UserAnswer, resolve_upi_result, resolve_user_answer
 from .storage import Storage
 from .upi import (
-    UPIPayload, build_intent_uri, clean_note, format_inr, new_tr_ref, parse_amount, parse_upi_qr,
+    UPIPayload, build_intent_uri, clean_note, is_qr_only_merchant, format_inr, new_tr_ref, parse_amount, parse_upi_qr,
 )
 
 DUPLICATE_WINDOW = timedelta(minutes=2)
@@ -95,6 +95,37 @@ class PaymentService:
                 "block person-to-person payments started from other apps) and we'll record it here.",
             ))
         return result
+
+    # ------------------------------------------- automatic hand-off or not
+    def direct_payment_reason(self, payload: UPIPayload) -> str | None:
+        """Why this payee should be paid inside the UPI app instead of by hand-off.
+
+        ``"person"``: Google Pay / PhonePe usually decline P2P payments from other apps.
+        ``"qr_only"``: small merchant that UPI rules allow to be paid only by QR scan.
+        ``"declined_before"``: an automatic hand-off to this payee failed before.
+        ``None``: try the automatic hand-off.
+        """
+        if not payload.is_merchant:
+            return "person"
+        if is_qr_only_merchant(payload.pa):
+            return "qr_only"
+        if payload.pa.lower() in self._declined_vpas():
+            return "declined_before"
+        return None
+
+    def _declined_vpas(self) -> set[str]:
+        import json
+
+        try:
+            return set(json.loads(self.db.get_setting("handoff_declined", "[]") or "[]"))
+        except ValueError:
+            return set()
+
+    def _remember_declined(self, vpa: str) -> None:
+        import json
+
+        vpas = self._declined_vpas() | {vpa.lower()}
+        self.db.set_setting("handoff_declined", json.dumps(sorted(vpas)))
 
     def is_flagged(self, vpa: str) -> bool:
         if vpa.lower() in self.flagged_vpas:
@@ -176,6 +207,10 @@ class PaymentService:
             self.db.update_payment(p)
             return res
         self._apply(p, res)
+        if res.status is PaymentStatus.FAILED and p.payee_vpa:
+            # The UPI app refused (or the user backed out of) the hand-off:
+            # next time, offer paying inside the UPI app first.
+            self._remember_declined(p.payee_vpa)
         return res
 
     def user_answer(self, payment_id: int, answer: UserAnswer | str) -> Resolution:
