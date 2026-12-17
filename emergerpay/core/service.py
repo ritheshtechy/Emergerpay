@@ -91,8 +91,8 @@ class PaymentService:
         if not payload.is_merchant:
             result.warnings.append(Warning_(
                 WarningKind.PERSON_QR,
-                "This looks like a personal UPI ID. Some UPI apps may block or warn on such payments "
-                "started from other apps.",
+                "This is a personal UPI ID. You'll pay inside your UPI app (Google Pay and PhonePe usually "
+                "block person-to-person payments started from other apps) and we'll record it here.",
             ))
         return result
 

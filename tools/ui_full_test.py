@@ -403,7 +403,21 @@ def _():
     tap("Continue")
     screen_is("confirm")
     expect_text("large amount")
-    tap("Pay with UPI app")
+    expect_text("This is a person's UPI ID")
+    assert find("Pay with UPI app") is None, "person QR should not lead with the automatic hand-off"
+    tap("Pay in your UPI app")
+
+
+@step("person QR: main button opens direct payment")
+def _():
+    expect_text("Pay directly in your UPI app")
+    tap("Cancel")
+
+
+@step("person QR: automatic hand-off still available", 0.6)
+def _():
+    screen_is("confirm")
+    tap("Try automatic hand-off instead")
 
 
 @step("UPI app reports failure", 1.0)

@@ -764,18 +764,32 @@ class ConfirmScreen(BaseScreen):
         b.add_widget(chips)
         b.add_widget(muted("You'll enter your UPI PIN inside the UPI app. After paying, if you stay on the UPI "
                            "app's success screen, press [b]Back[/b] to return here and tag the expense."))
-        direct = AppButton(text="UPI app declines it? Pay directly in the UPI app",
-                           bg=(0, 0, 0, 0), fg=T.BRAND, font_size=T.FONT_SM)
-        direct.bind(on_release=lambda *_: a.open_pay_direct())
-        b.add_widget(direct)
-        pay = AppButton(text=_("Pay with UPI app"))
-
         def go_pay(btn):
             btn.disabled = True          # one tap = one payment, even on a double tap
             Clock.schedule_once(lambda dt: setattr(btn, "disabled", False), 3)
             a.launch_payment()
 
-        pay.bind(on_release=go_pay)
+        if p.is_merchant:
+            direct = AppButton(text="UPI app declines it? Pay directly in the UPI app",
+                               bg=(0, 0, 0, 0), fg=T.BRAND, font_size=T.FONT_SM)
+            direct.bind(on_release=lambda *_: a.open_pay_direct())
+            b.add_widget(direct)
+            pay = AppButton(text=_("Pay with UPI app"))
+            pay.bind(on_release=go_pay)
+        else:
+            # Google Pay and PhonePe usually refuse person-to-person payments
+            # started by another app, so paying inside the UPI app comes first.
+            note = Card(bg=T.BRAND_BG, border=T.BRAND)
+            note.add_widget(muted("This is a person's UPI ID. Google Pay and PhonePe usually decline person-to-"
+                                  "person payments started from another app, so you'll pay inside your UPI app "
+                                  "and we'll record it here.", color=T.BRAND_DARK))
+            b.add_widget(note)
+            auto = AppButton(text="Try automatic hand-off instead", bg=(0, 0, 0, 0), fg=T.MUTED,
+                             font_size=T.FONT_SM)
+            auto.bind(on_release=go_pay)
+            b.add_widget(auto)
+            pay = AppButton(text="Pay in your UPI app")
+            pay.bind(on_release=lambda *_: a.open_pay_direct())
         self.set_footer(pay)
 
     def on_enter(self, *a):
