@@ -80,6 +80,18 @@ class CrashGuard:
                 pass
         return ExceptionManager.PASS
 
+    def record(self, message: str) -> None:
+        """Add a problem to the error log without interrupting the user."""
+        try:
+            from .. import __version__
+
+            old = self.path.read_text(encoding="utf-8") if self.path.exists() else ""
+            entry = f"--- {datetime.now():%Y-%m-%d %H:%M:%S} v{__version__}\n{message}\n\n"
+            self.path.write_text((old + entry)[-self.MAX_BYTES:], encoding="utf-8")
+        except OSError:
+            pass
+        log.warning(message)
+
     def read(self) -> str:
         try:
             return self.path.read_text(encoding="utf-8")

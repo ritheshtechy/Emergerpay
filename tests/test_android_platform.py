@@ -51,6 +51,7 @@ def plat(tmp_path_factory):
 
     mod._main = lambda fn, *a: fn(*a)   # deliver callbacks synchronously
     p = mod.AndroidPlatform()
+    p.java_context = "system"   # desktop JVM: the test thread has no context class loader
     p.mod, p.bound, p.granted, p.J = mod, bound, granted, autoclass
     yield p
     for name in ("android", "android.permissions", "android.runnable"):
@@ -128,10 +129,22 @@ def test_share_while_app_open_calls_handler(plat):
     assert len(got) == 1
 
 
-def test_ocr_with_ml_kit(plat, tmp_path):
-    TR = plat.J("com.google.mlkit.vision.text.TextRecognition")
-    TR.nextText = "Paid to\nAsma briyani king\n₹1"
-    img = tmp_path / "r.png"
-    img.write_bytes(b"x")
-    assert plat.ocr_image(str(img)) == "Paid to\nAsma briyani king\n₹1"
-    assert TR.closed
+def test_read_text_with_ml_kit_callback(plat, tmp_path):
+    """The screenshot is read through the Java helper's callback (implemented in Python)."""
+    ocr = plat.J("org.emerger.helpers.ReceiptOcr")
+    ocr.nextText = "Paid to\nAsma briyani king\n₹1"
+    ocr.nextError = None
+    got = []
+    plat.read_text(str(tmp_path / "r.png"), lambda text, err: got.append((text, err)))
+    assert got == [("Paid to\nAsma briyani king\n₹1", "")]
+    assert ocr.lastPath.endswith("r.png")
+    assert not plat._ocr_pending                     # callback released after use
+
+
+def test_read_text_reports_ml_kit_error(plat, tmp_path):
+    ocr = plat.J("org.emerger.helpers.ReceiptOcr")
+    ocr.nextError = "MlKitException: model not available"
+    got = []
+    plat.read_text(str(tmp_path / "r.png"), lambda text, err: got.append((text, err)))
+    ocr.nextError = None
+    assert got == [("", "MlKitException: model not available")]

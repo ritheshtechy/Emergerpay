@@ -60,6 +60,9 @@ class AndroidPlatform(Platform):
         # Java helpers from android/emergerpay-helpers.aar (alarms, notifications, file sharing).
         self.Reminders = autoclass("org.emerger.helpers.Reminders")
         self.ExportProvider = autoclass("org.emerger.helpers.ExportProvider")
+        self.ReceiptOcr = autoclass("org.emerger.helpers.ReceiptOcr")
+        self._ocr_pending: set = set()
+        self.java_context = "app"
 
     # -------------------------------------------------------------- dirs
     def data_dir(self) -> Path:
@@ -156,34 +159,43 @@ class AndroidPlatform(Platform):
         if item is not None and self._share_handler is not None:
             _main(self._share_handler, item)
 
-    def ocr_image(self, path: str) -> str:
-        """Read the text in a screenshot on the phone (Google ML Kit, offline). Call off the UI thread."""
+    def _ocr_finished(self, callback, on_done, text: str, error: str) -> None:
+        self._ocr_pending.discard(callback)
+        on_done(text, error)
+
+    def read_text(self, path: str, on_done: Callable[[str, str], None]) -> None:
+        """Read the text in a screenshot with Google ML Kit, on the phone.
+
+        on_done(text, error) is called on the UI thread. ML Kit runs in the
+        background itself; we start it from the UI thread because a Python
+        background thread can't see classes packaged in the app on Android
+        (that made every screenshot come back empty).
+        """
+        from jnius import PythonJavaClass, java_method  # type: ignore
+
+        platform = self
+
+        class _Done(PythonJavaClass):
+            __javainterfaces__ = ["org/emerger/helpers/ReceiptOcr$Callback"]
+            # "app": the app's class loader (on Android the system one can't see our classes).
+            __javacontext__ = platform.java_context
+
+            @java_method("(Ljava/lang/String;Ljava/lang/String;)V")
+            def onResult(self, text, error):
+                text, error = jstr(text), jstr(error)
+                # Release this callback only after the call returns: dropping the
+                # last reference while Java is still inside onResult crashes.
+                _main(platform._ocr_finished, self, on_done, text, error)
+
+        done = _Done()
+        self._ocr_pending.add(done)   # keep the callback alive until ML Kit answers
         try:
-            InputImage = self.autoclass("com.google.mlkit.vision.common.InputImage")
-            TextRecognition = self.autoclass("com.google.mlkit.vision.text.TextRecognition")
-            Options = self.autoclass("com.google.mlkit.vision.text.latin.TextRecognizerOptions")
-            Tasks = self.autoclass("com.google.android.gms.tasks.Tasks")
-            File = self.autoclass("java.io.File")
-            image = InputImage.fromFilePath(self.activity, self.Uri.fromFile(File(path)))
-            client = TextRecognition.getClient(Options.DEFAULT_OPTIONS)
-            try:
-                result = getattr(Tasks, "await")(client.process(image))   # "await" is a Python keyword
-                return jstr(result.getText())
-            finally:
-                client.close()
-        finally:
-            # Android aborts the app if a thread that used Java exits still attached.
-            import threading
+            self.ReceiptOcr.read(self.activity, str(path), done)
+        except Exception as e:
+            self._ocr_pending.discard(done)
+            log.exception("could not start reading the screenshot")
+            _main(on_done, "", f"{type(e).__name__}: {e}")
 
-            if threading.current_thread() is not threading.main_thread():
-                try:
-                    from jnius import detach  # type: ignore
-
-                    detach()
-                except Exception:
-                    pass
-
-    # ---------------------------------------------------------- security
     def is_device_compromised(self) -> bool:
         Build = self.autoclass("android.os.Build")
         if Build.TAGS and "test-keys" in str(Build.TAGS):

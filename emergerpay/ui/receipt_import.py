@@ -90,22 +90,25 @@ class ImportScreen(BaseScreen):
         self.reading = True
         if app().sm.current == self.name:
             self.refresh()
-        a = app()
-        path = image_path
-
-        def read():
-            return a.platform.ocr_image(path) if path else ""
-
-        a.run_bg(read, self._read_done, lambda e: self._read_done(""))
+        if image_path:
+            app().platform.read_text(image_path, self._read_done)
+        else:
+            self._read_done("", "")
 
     def on_picked(self, path):
         if path:
             self.load(path, "")
 
-    def _read_done(self, ocr_text: str) -> None:
+    def _read_done(self, ocr_text: str, error: str = "") -> None:
         self.reading = False
+        a = app()
+        if error:
+            # Keep the reason so the user can send it (Settings > Error log).
+            a.crash_guard.record(f"Reading the receipt screenshot failed: {error}")
         text = "\n".join(t for t in (self.shared_text, ocr_text) if t)
         data = parse_receipt(text)
+        if error and not data.usable:
+            data.notes.append("Couldn't read this screenshot. Please enter the amount and who you paid.")
         if hasattr(self, "status"):
             self.status.text = "" if data.usable else \
                 "Couldn't read the amount from this screenshot. Please enter it below."
@@ -142,6 +145,7 @@ class ReceiptSheet(BottomSheet):
         self.more_cats = [c for c in cats if c not in self.top_cats]
         self.selected = sugg.id if sugg else None
         self.show_more = False
+        self.show_raw = False
 
         self.amount = field("Amount (₹)", text=f"{data.amount:.2f}" if data.amount else "",
                             input_filter="float", input_type="number")
@@ -183,6 +187,14 @@ class ReceiptSheet(BottomSheet):
             info.append(esc(d.app))
         if info:
             b.add_widget(muted(" · ".join(info)))
+        if d.raw_text.strip():
+            raw_btn = AppButton(text="Hide text read from the screenshot" if self.show_raw
+                                else "Show text read from the screenshot",
+                                bg=(0, 0, 0, 0), fg=T.MUTED, font_size=T.FONT_SM, height=dp(36))
+            raw_btn.bind(on_release=lambda *_: self._toggle_raw())
+            b.add_widget(raw_btn)
+            if self.show_raw:
+                b.add_widget(muted(esc(d.raw_text.strip()[:1500])))
 
         b.add_widget(txt("[b]Category[/b]"))
         stack = StackLayout(size_hint_y=None, spacing=dp(8))
@@ -210,6 +222,10 @@ class ReceiptSheet(BottomSheet):
 
     def _pick(self, chip):
         self.selected = chip.value if chip.state == "down" else None
+
+    def _toggle_raw(self):
+        self.show_raw = not self.show_raw
+        self.render()
 
     def _more(self):
         self.show_more = True

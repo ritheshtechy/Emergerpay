@@ -186,9 +186,13 @@ def step(name, delay=0.35):
 
 
 
-def fake_ocr(path):
-    """ML Kit exists only on the phone: return the text of the receipt we drew."""
-    return OCR_TEXT.get(os.path.basename(path).split("__")[0], "")
+def fake_read_text(path, on_done):
+    """ML Kit exists only on the phone: answer later (like ML Kit) with the receipt we drew."""
+    kind = os.path.basename(path).split("__")[0]
+    if kind == "broken":
+        Clock.schedule_once(lambda dt: on_done("", "MlKitException: Waiting for the text model"), 0.1)
+    else:
+        Clock.schedule_once(lambda dt: on_done(OCR_TEXT.get(kind, ""), ""), 0.1)
 
 
 OCR_TEXT = {
@@ -277,7 +281,7 @@ def _():
 # ------------------------------------------------- add from receipt (manual)
 @step("Add from receipt -> Enter it myself")
 def _():
-    app.platform.ocr_image = fake_ocr
+    app.platform.read_text = fake_read_text
     tap("Add from receipt")
     screen_is("import")
     expect_text("Upload screenshot")
@@ -314,6 +318,8 @@ def _():
     assert field_with_hint("Amount").text == "1.00"
     assert field_with_hint("Paid to").text == "Asma briyani king"
     expect_text("UPI ref 634512345678")
+    tap("Show text read from the screenshot")
+    expect_text("Transaction Successful")
     tap("Food & Dining")
     type_into("Note", "lunch")
     tap("Confirm")
@@ -364,6 +370,18 @@ def _():
     type_into("Paid to", "Auto rickshaw")
     tap("Transport")
     tap("Confirm")
+
+
+@step("screenshot reading fails -> told, error logged", 1.0)
+def _():
+    share("broken")
+
+
+@step("reading failure: message, manual entry, error log entry")
+def _():
+    expect_text("Couldn't read this screenshot")
+    assert "Waiting for the text model" in app.crash_guard.read()
+    tap("Cancel")
 
 
 @step("same receipt shared again -> already added", 1.0)
@@ -663,6 +681,7 @@ def _():
 def _():
     tap("Settings")
     expect_text("deliberate test error")
+    expect_text("error(s) recorded")
     tap("Clear error log")
 
 

@@ -174,3 +174,10 @@ def test_receipt_screenshot_kept_and_deleted_with_expense(svc, db, tmp_path):
     assert not Path(p.receipt_path).exists() and db.get_payment(p.id) is None
     # Adding it again works once the first copy was deleted.
     assert svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, r.when, None).id
+
+
+def test_rupee_sign_misread_by_ocr():
+    r = parse_receipt("Transaction Successful\nPaid to\nAsma briyani king\nF1\nUTR: 634512345678")
+    assert r.amount == Decimal("1.00") and r.payee_name == "Asma briyani king"
+    r = parse_receipt("Completed\nZ 250\nTo: RAJU TEA STALL")
+    assert r.amount == Decimal("250.00") and r.payee_name == "Raju Tea Stall"

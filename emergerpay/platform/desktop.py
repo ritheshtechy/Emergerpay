@@ -34,16 +34,24 @@ class DesktopPlatform(Platform):
             pass
         return Path.home() / ".emergerpay"
 
-    def ocr_image(self, path: str) -> str:
-        # Desktop: use Tesseract if installed; otherwise the user types the details.
-        try:
-            import pytesseract  # type: ignore
-            from PIL import Image
+    def read_text(self, path: str, on_done) -> None:
+        """Desktop: Tesseract if installed (in a thread); otherwise the user types the details."""
+        import threading
 
-            with Image.open(path) as img:
-                return pytesseract.image_to_string(img)
-        except Exception:
-            return ""
+        from kivy.clock import Clock
+
+        def work():
+            try:
+                import pytesseract  # type: ignore
+                from PIL import Image
+
+                with Image.open(path) as img:
+                    text, err = pytesseract.image_to_string(img), ""
+            except Exception as e:
+                text, err = "", f"{type(e).__name__}: {e}"
+            Clock.schedule_once(lambda dt: on_done(text, err), 0)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def pick_image(self, on_picked: Callable[[str | None], None]) -> None:
         from ..ui.widgets import FilePickerPopup

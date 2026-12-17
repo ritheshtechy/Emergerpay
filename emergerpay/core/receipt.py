@@ -17,7 +17,8 @@ from .upi import VPA_RE, parse_amount
 
 _VPA_ANY = re.compile(r"[A-Za-z0-9][A-Za-z0-9.\-_]{1,255}@[A-Za-z][A-Za-z0-9.\-]{1,63}")
 _AMOUNT = re.compile(r"(?:₹|rs\.?|inr|=|\u20b9)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.I)
-_BARE_AMOUNT_LINE = re.compile(r"^\s*(?:₹|rs\.?|inr|=|\*|z|%|2(?=\s))?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*$", re.I)
+# OCR often misreads the large "₹" as F, Z, %, * or =.
+_BARE_AMOUNT_LINE = re.compile(r"^\s*(?:₹|rs\.?|inr|=|\*|z|f|%|2(?=\s))?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*$", re.I)
 _REF_LABELS = re.compile(
     r"(?:upi\s*(?:transaction|txn|ref(?:erence)?)\s*(?:id|no\.?|number)?|utr(?:\s*no\.?)?|"
     r"upi\s*ref\s*no\.?|reference\s*(?:id|no\.?)|rrn)\s*[:\-]?\s*([0-9]{10,16})", re.I)
