@@ -54,14 +54,14 @@ def export_pdf(db: Storage, date_from: datetime, date_to: datetime, path: str | 
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     path = Path(path)
-    doc = SimpleDocTemplate(str(path), pagesize=landscape(A4), title="EMerger Pay statement",
+    doc = SimpleDocTemplate(str(path), pagesize=landscape(A4), title="EMerger statement",
                             leftMargin=24, rightMargin=24, topMargin=24, bottomMargin=24)
     styles = getSampleStyleSheet()
     rows = _rows(db, date_from, date_to)
     total = sum((p.amount for p, _ in rows if p.status.is_paid), Decimal("0"))
     # The base PDF fonts have no rupee glyph, so amounts use "Rs".
     story = [
-        Paragraph("EMerger Pay - Expense statement", styles["Title"]),
+        Paragraph("EMerger - Expense statement", styles["Title"]),
         Paragraph(f"{date_from:%d %b %Y} to {date_to:%d %b %Y} &nbsp;&nbsp; "
                   f"Total paid: {format_inr(total).replace('₹', 'Rs ')}", styles["Normal"]),
         Spacer(1, 10),
@@ -113,7 +113,7 @@ def _export_pdf_pillow(db: Storage, date_from: datetime, date_to: datetime, path
         d = ImageDraw.Draw(page)
         y = M
         if not pages:
-            d.text((M, y), "EMerger Pay - Expense statement", font=f_title, fill="#1b1f2a")
+            d.text((M, y), "EMerger - Expense statement", font=f_title, fill="#1b1f2a")
             y += 60
             d.text((M, y), f"{date_from:%d %b %Y} to {date_to:%d %b %Y}    Total paid: {format_inr(total)}",
                    font=f_cell, fill="#5b6475")

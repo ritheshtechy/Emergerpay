@@ -1,4 +1,4 @@
-"""EMerger Pay backend (FastAPI).
+"""EMerger backend (FastAPI).
 
 Responsibilities (the server never touches money):
   * Mobile + OTP login (FR-1)
@@ -121,7 +121,7 @@ def create_app(db_path: str | None = None, sms: SMSSender | None = None, dev_otp
     db = DB(db_path or os.environ.get("EMP_DB", "emergerpay_server.db"))
     sender = sms or get_sms_sender()
     show_otp = dev_otp if dev_otp is not None else os.environ.get("EMP_DEV_OTP") == "1"
-    app = FastAPI(title="EMerger Pay API", version="0.1.0")
+    app = FastAPI(title="EMerger API", version="0.1.0")
     app.state.db = db
 
     def current_user(authorization: str = Header(default="")) -> int:
@@ -151,7 +151,7 @@ def create_app(db_path: str | None = None, sms: SMSSender | None = None, dev_otp
                 "INSERT OR REPLACE INTO otps(mobile, code_hash, salt, expires_at, attempts, sent_at)"
                 " VALUES (?,?,?,?,0,?)", (body.mobile, _h(code, salt), salt, now + OTP_TTL, now),
             )
-        sender.send(body.mobile, f"{code} is your EMerger Pay login code. It expires in 5 minutes. Do not share it.")
+        sender.send(body.mobile, f"{code} is your EMerger login code. It expires in 5 minutes. Do not share it.")
         resp = {"sent": True, "expires_in": OTP_TTL}
         if show_otp:
             resp["dev_otp"] = code

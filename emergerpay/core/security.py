@@ -1,7 +1,7 @@
 """Local app lock (FR-2) - a device PIN separate from (and never equal to) the UPI PIN.
 
 We only ever store a salted PBKDF2 hash. The UPI PIN is never requested,
-read or stored anywhere in EMerger Pay.
+read or stored anywhere in EMerger.
 """
 
 from __future__ import annotations

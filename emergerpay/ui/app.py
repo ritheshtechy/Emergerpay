@@ -1,13 +1,12 @@
-"""EMerger Pay Kivy application: navigation and the payment flow controller."""
+"""EMerger Kivy application: navigation and the receipt -> expense flow."""
 
 from __future__ import annotations
 
 import logging
 import os
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 from pathlib import Path
 
 from kivy.app import App
@@ -21,22 +20,19 @@ from ..core.insights import budget_alerts, month_bounds, month_key, shift_month
 from ..core.models import User
 from ..core.reminders import next_alarms
 from ..core.security import AppLock
-from ..core.service import PaymentService, ScanResult
+from ..core.service import PaymentService
 from ..core.status import NextStep
 from ..core.storage import Storage
 from ..core.sync import APIClient, APIError, OfflineError, cached_flagged, sync_now
-from ..core.upi import QRParseError
-from ..core.upi_apps import BY_KEY
 from ..platform import get_platform
 from . import theme as T
 from .i18n import set_language
 from .screens import (
-    AmountScreen, BudgetsScreen, CategoriesScreen, ConfirmScreen, DetailScreen, HistoryScreen, HomeScreen,
-    InsightsScreen, LockScreen, LoginScreen, PayeesScreen, ResultScreen, ScanScreen, SettingsScreen,
-    StatusCheckScreen,
+    BudgetsScreen, CategoriesScreen, DetailScreen, HistoryScreen, HomeScreen, InsightsScreen, LockScreen,
+    LoginScreen, PayeesScreen, ResultScreen, SettingsScreen, StatusCheckScreen,
 )
 from .receipt_import import ImportScreen
-from .widgets import confirm_dialog, toast
+from .widgets import toast
 
 log = logging.getLogger("emergerpay")
 
@@ -99,16 +95,9 @@ class CrashGuard:
 
 @dataclass
 class Flow:
-    """State of the current scan -> pay -> categorize run."""
+    """The payment currently shown on the status / result screens."""
 
-    scan: ScanResult | None = None
-    amount_text: str = ""
-    note: str = ""
-    upi_app: str = ""
-    amount_warnings: list = field(default_factory=list)
     payment_id: int | None = None
-    awaiting_upi: bool = False
-    paying_directly: bool = False   # user went to pay inside the UPI app themselves
 
 
 class EMergerPayApp(App):
@@ -146,8 +135,7 @@ class EMergerPayApp(App):
 
         self.sm = ScreenManager(transition=SlideTransition(duration=0.18))
         for cls, name in (
-            (LoginScreen, "login"), (LockScreen, "lock"), (HomeScreen, "home"), (ScanScreen, "scan"),
-            (AmountScreen, "amount"), (ConfirmScreen, "confirm"), (StatusCheckScreen, "status_check"),
+            (LoginScreen, "login"), (LockScreen, "lock"), (HomeScreen, "home"), (StatusCheckScreen, "status_check"),
             (ResultScreen, "result"), (HistoryScreen, "history"), (DetailScreen, "detail"),
             (InsightsScreen, "insights"), (CategoriesScreen, "categories"), (BudgetsScreen, "budgets"),
             (PayeesScreen, "payees"), (SettingsScreen, "settings"), (ImportScreen, "import"),
@@ -203,16 +191,13 @@ class EMergerPayApp(App):
             return False
         from kivy.uix.modalview import ModalView
 
-        from .simulator import UPISimulator
-
         # Back closes the top dialog or sheet first.
         for w in Window.children:
             if isinstance(w, ModalView):
-                if not isinstance(w, UPISimulator):
-                    if hasattr(w, "skip"):
-                        w.skip()
-                    else:
-                        w.dismiss()
+                if hasattr(w, "skip"):
+                    w.skip()
+                else:
+                    w.dismiss()
                 return True
         if self.go_back():
             return True
@@ -245,8 +230,6 @@ class EMergerPayApp(App):
     def unlocked(self) -> None:
         self.locked = False
         prev, self._before_lock = self._before_lock, None
-        if self.flow.awaiting_upi:
-            return
         if self._pending_share is not None:
             item, self._pending_share = self._pending_share, None
             self.import_shared(item)
@@ -281,11 +264,11 @@ class EMergerPayApp(App):
         self.go("import")
 
     def check_open_payments(self) -> None:
-        """FR-14: restore a payment left Pending (e.g. app killed during the UPI trip)."""
+        """Ask about payments still waiting for a status (left over from earlier versions)."""
         import time
 
         open_ = self.svc.open_payments()
-        if not open_ or self.flow.awaiting_upi:
+        if not open_:
             return
         last = float(self.db.get_setting("status_asked_at", "0") or 0)
         if time.time() - last < REASK_AFTER_SECONDS:
@@ -293,129 +276,7 @@ class EMergerPayApp(App):
         self.ask_status(open_[0].id)
 
     # --------------------------------------------------------- scan -> pay
-    def handle_qr_text(self, text: str) -> None:
-        try:
-            scan = self.svc.scan(text)
-        except QRParseError as e:
-            toast(str(e))
-            if self.sm.current == "scan":
-                Clock.schedule_once(lambda dt: self.sm.get_screen("scan").refresh(), 1.5)
-            return
-        self.flow = Flow(scan=scan, upi_app=self.db.get_setting("preferred_upi_app", "") or "")
-        dup = scan.duplicate_of
-        if dup:
-            confirm_dialog("Scanned again", next(w.message for w in scan.warnings if w.kind.value == "duplicate"),
-                           lambda: self.go("amount"), yes="Pay again")
-            return
-        self.go("amount")
-
-    def pay_saved_payee(self, payee_id: int, amount: Decimal | None = None) -> None:
-        payee = self.db.get_payee(payee_id)
-        if not payee:
-            return
-        from urllib.parse import urlencode
-
-        params = {"pa": payee.vpa, "pn": payee.display_name}
-        if payee.mcc:
-            params["mc"] = payee.mcc
-        qr = "upi://pay?" + urlencode(params)
-        try:
-            scan = self.svc.scan(qr)
-        except QRParseError as e:
-            toast(str(e))
-            return
-        self.flow = Flow(scan=scan, amount_text=f"{amount:.2f}" if amount else "",
-                         upi_app=self.db.get_setting("preferred_upi_app", "") or "")
-        self.go("amount")
-
-    def launch_payment(self) -> None:
-        f = self.flow
-        if f.awaiting_upi or f.scan is None:
-            return  # already handed off; a second tap must not start a second payment
-        try:
-            intent = self.svc.create_pending(f.scan.payload, f.amount_text, f.note, upi_app=f.upi_app)
-        except ValueError as e:
-            toast(str(e))
-            return
-        f.payment_id = intent.payment.id
-        if f.upi_app:
-            self.set_preferred_app(f.upi_app)
-        upi_app = BY_KEY.get(f.upi_app)
-        f.awaiting_upi = True
-        launched = self.platform.launch_upi(intent.uri, upi_app, self.on_upi_result)
-        if not launched:
-            f.awaiting_upi = False
-            self.svc.user_answer(intent.payment.id, "failed")
-            toast("No UPI app found. Install a UPI app such as Google Pay, PhonePe, Paytm or BHIM.")
-            return
-        self.sync_soon()
-
-    def on_upi_result(self, response: str | None, cancelled: bool) -> None:
-        f = self.flow
-        if not f.awaiting_upi or f.payment_id is None:
-            return
-        f.awaiting_upi = False
-        res = self.svc.handle_upi_result(f.payment_id, response, platform=self.platform.name,
-                                         activity_cancelled=cancelled)
-        self.sync_soon()
-        if self.locked:
-            return
-        if res.next_step is NextStep.ASK_USER:
-            self.ask_status(f.payment_id)
-        else:
-            self.show_result(f.payment_id, categorize=res.next_step is NextStep.CATEGORIZE)
-
     # ------------------------------------------------- pay directly (fallback)
-    def open_pay_direct(self, payment_id: int | None = None) -> None:
-        """Offer 'Pay directly in your UPI app' for the current flow or a failed payment."""
-        if payment_id is not None:
-            old = self.db.get_payment(payment_id)
-            if not old:
-                return
-            payload = self.svc.retry_payload(old)
-            self.flow = Flow(scan=ScanResult(payload=payload, payee=self.db.get_payee(old.payee_id)),
-                             amount_text=f"{old.amount:.2f}", note=old.note,
-                             upi_app=old.upi_app or self.db.get_setting("preferred_upi_app", "") or "")
-        if self.flow.scan is None:
-            return
-        from .pay_direct import PayDirectSheet
-
-        PayDirectSheet().open()
-
-    def pay_directly(self, upi_app) -> None:
-        """Record a pending payment, copy the UPI ID and open the UPI app normally."""
-        from kivy.core.clipboard import Clipboard
-
-        f = self.flow
-        if f.awaiting_upi or f.scan is None:
-            return
-        try:
-            intent = self.svc.create_pending(f.scan.payload, f.amount_text, f.note, upi_app=upi_app.key)
-        except ValueError as e:
-            toast(str(e))
-            return
-        f.payment_id = intent.payment.id
-        try:
-            Clipboard.copy(f.scan.payload.pa)
-        except Exception:
-            log.info("clipboard unavailable")
-        if not self.platform.open_upi_app(upi_app):
-            self.svc.user_answer(intent.payment.id, "failed")
-            toast(f"Couldn't open {upi_app.name}.")
-            return
-        f.paying_directly = True
-        self.sync_soon()
-        if self.platform.name != "android":
-            # No real app switch on desktop: ask straight away.
-            Clock.schedule_once(lambda dt: self._back_from_direct_payment(), 1.0)
-
-    def _back_from_direct_payment(self) -> None:
-        f = self.flow
-        if not f.paying_directly or f.payment_id is None:
-            return
-        f.paying_directly = False
-        self.ask_status(f.payment_id)
-
     def ask_status(self, payment_id: int) -> None:
         self.flow.payment_id = payment_id
         self.go("status_check", root=True)
@@ -448,18 +309,6 @@ class EMergerPayApp(App):
             if p and p.category_id is None:
                 Clock.schedule_once(lambda dt: self.open_category_sheet(payment_id), 0.25)
 
-    def retry_payment(self, payment_id: int) -> None:
-        """FR-15: same payee, same amount, same QR, one tap: straight to confirm."""
-        old = self.db.get_payment(payment_id)
-        if not old:
-            return
-        payload = self.svc.retry_payload(old)
-        self.flow = Flow(scan=ScanResult(payload=payload, payee=self.db.get_payee(old.payee_id)),
-                         amount_text=f"{old.amount:.2f}", note=old.note,
-                         upi_app=old.upi_app or self.db.get_setting("preferred_upi_app", "") or "")
-        self.flow.amount_warnings = self.svc.amount_warnings(payload, old.amount)
-        self.go("confirm")
-
     # ---------------------------------------------------------- categorize
     def open_category_sheet(self, payment_id: int) -> None:
         from .category_sheet import CategorySheet
@@ -489,13 +338,6 @@ class EMergerPayApp(App):
         self.go("detail")
 
     # ------------------------------------------------------------ settings
-    def set_preferred_app(self, key: str) -> None:
-        self.db.set_setting("preferred_upi_app", key)
-        user = self.db.get_user()
-        if user:
-            user.preferred_upi_app = key
-            self.db.save_user(user)
-
     def _apply_font(self) -> None:
         """Use EMergerSans (Roboto + Noto Sans Tamil, see tools/build_tamil_font.py) app-wide.
 
@@ -519,19 +361,6 @@ class EMergerPayApp(App):
         toast("Language changes apply fully after restarting the app")
         self.go(self.sm.current, root=True)
 
-    def report_payee(self, vpa: str) -> None:
-        def do():
-            self.db.set_payee_flagged(vpa, True)
-            toast("Thanks. We'll warn you before paying this UPI ID again.")
-            if self.sm.current == "detail":
-                self.sm.get_screen("detail").refresh()
-            if self.api.token:
-                self.run_bg(lambda: self.api.report(vpa, "reported from app"),
-                            on_err=lambda e: log.info("report not sent: %s", e))
-
-        confirm_dialog("Report UPI ID?", f"Report [b]{vpa}[/b] as suspicious? Other users will be warned "
-                       "if several people report it.", do, yes="Report", danger=True)
-
     def export(self, fmt: str, span: str) -> None:
         now = self.svc.now()
         if span == "month":
@@ -543,7 +372,7 @@ class EMergerPayApp(App):
             label = f"{month_key(start)}_to_{month_key(now)}"
         out_dir = self.platform.export_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
-        path = out_dir / f"emergerpay_{label}.{fmt}"
+        path = out_dir / f"emerger_{label}.{fmt}"
         try:
             if fmt == "csv":
                 export_csv(self.db, start, end, path)
@@ -554,7 +383,7 @@ class EMergerPayApp(App):
             toast(f"Export failed: {e}")
             return
         saved = self.platform.share_file(path, "text/csv" if fmt == "csv" else "application/pdf")
-        toast(f"Saved to Downloads/EMerger Pay/{saved}" if saved else f"Saved {path}", duration=4)
+        toast(f"Saved to Downloads/EMerger/{saved}" if saved else f"Saved {path}", duration=4)
 
     def share_error_log(self) -> None:
         text = self.crash_guard.read()
@@ -563,10 +392,20 @@ class EMergerPayApp(App):
             return
         out_dir = self.platform.export_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
-        path = out_dir / "emergerpay_errors.txt"
+        path = out_dir / "emerger_errors.txt"
         path.write_text(text, encoding="utf-8")
         saved = self.platform.share_file(path, "text/plain")
-        toast(f"Saved to Downloads/EMerger Pay/{saved}" if saved else f"Saved {path}")
+        toast(f"Saved to Downloads/EMerger/{saved}" if saved else f"Saved {path}")
+
+    @property
+    def receipts_dir(self) -> Path:
+        return self.platform.data_dir() / "receipts"
+
+    def delete_expense(self, payment_id: int) -> None:
+        self.svc.delete_expense(payment_id)
+        self.sync_soon()
+        toast("Expense deleted")
+        self.go_back() if self.stack else self.go("home", root=True)
 
     def delete_all_data(self) -> None:
         user = self.db.get_user()
@@ -585,7 +424,10 @@ class EMergerPayApp(App):
         self._wipe_local()
 
     def _wipe_local(self) -> None:
+        import shutil
+
         self.db.wipe_all()
+        shutil.rmtree(self.receipts_dir, ignore_errors=True)
         self.lock.disable()
         self.api.token = ""
         self.flow = Flow()
@@ -683,21 +525,10 @@ class EMergerPayApp(App):
         import time
 
         away = time.time() - (self._paused_at or time.time())
-        if self.lock.enabled and away > LOCK_AFTER_SECONDS and not self.flow.awaiting_upi:
+        if self.lock.enabled and away > LOCK_AFTER_SECONDS:
             self.show_lock()
-        if self.flow.paying_directly:
-            # Back from paying inside the UPI app: ask how it went.
-            Clock.schedule_once(lambda dt: self._back_from_direct_payment(), 0.5)
-        elif self.flow.awaiting_upi:
-            # Android normally delivers onActivityResult before onResume. If
-            # nothing arrives (some apps, or iOS), fall back to asking the user.
-            Clock.schedule_once(self._resume_without_result, 2.0)
         elif self.sm.current in ("home",):
             self.sm.get_screen("home").refresh()
-
-    def _resume_without_result(self, dt):
-        if self.flow.awaiting_upi:
-            self.on_upi_result(None, True)
 
     def schedule_reminders(self) -> None:
         """Hand the current reminders to the OS so they fire while the app is closed."""

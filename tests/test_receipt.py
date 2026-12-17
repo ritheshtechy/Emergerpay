@@ -157,3 +157,20 @@ def test_receipt_without_upi_id_and_failed_receipt(svc, db):
         svc.record_receipt("500", "Shop One", "shop1@okhdfcbank", "634599990000", None, None, status="failed")
     with pytest.raises(ValueError, match="who you paid"):
         svc.record_receipt("5", "", "", "", None, None)
+
+
+def test_receipt_screenshot_kept_and_deleted_with_expense(svc, db, tmp_path):
+    from PIL import Image
+
+    shot = tmp_path / "shared.png"
+    Image.new("RGB", (540, 1200), "white").save(shot)
+    r = parse_receipt(PHONEPE)
+    p = svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, r.when, None,
+                           receipt_image=str(shot), receipts_dir=tmp_path / "receipts")
+    from pathlib import Path
+
+    assert p.receipt_path and Path(p.receipt_path).exists() and p.receipt_path.endswith(".jpg")
+    svc.delete_expense(p.id)
+    assert not Path(p.receipt_path).exists() and db.get_payment(p.id) is None
+    # Adding it again works once the first copy was deleted.
+    assert svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, r.when, None).id

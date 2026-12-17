@@ -1,4 +1,4 @@
-"""Client for the EMerger Pay API: login, push/pull payments, flagged payees.
+"""Client for the EMerger API: login, push/pull payments, flagged payees.
 
 Uses only the standard library so it packages cleanly for Android.
 All calls are best-effort: local data is the source of truth and sync

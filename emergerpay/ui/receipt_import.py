@@ -1,7 +1,7 @@
 """Add an expense from a UPI receipt shared by any UPI app.
 
 Flow: pay in Google Pay / PhonePe / Paytm / any app -> tap Share on the
-success screen -> choose EMerger Pay -> (Upload screenshot) -> the receipt
+success screen -> choose EMerger -> (Upload screenshot) -> the receipt
 is read on the phone -> "What was this expense?" -> Confirm -> saved.
 """
 
@@ -63,7 +63,7 @@ class ImportScreen(BaseScreen):
         how = Card()
         how.add_widget(txt("[b]Add any UPI payment in seconds[/b]"))
         how.add_widget(muted("1. Pay in Google Pay, PhonePe, Paytm or any UPI app.\n"
-                             "2. On the payment success screen tap [b]Share[/b] and choose [b]EMerger Pay[/b].\n"
+                             "2. On the payment success screen tap [b]Share[/b] and choose [b]EMerger[/b].\n"
                              "3. Pick the category and confirm."))
         b.add_widget(how)
 
@@ -112,16 +112,26 @@ class ImportScreen(BaseScreen):
         self.open_sheet(data)
 
     def open_sheet(self, data: ReceiptData) -> None:
-        ReceiptSheet(data).open()
+        if app().locked:
+            # A share can arrive just before the app locks; show it after unlock.
+            self._pending_data = data
+            return
+        ReceiptSheet(data, self.image_path).open()
+
+    def on_enter(self, *a):
+        data, self._pending_data = getattr(self, "_pending_data", None), None
+        if data is not None:
+            ReceiptSheet(data, self.image_path).open()
 
 
 class ReceiptSheet(BottomSheet):
     """'What was this expense?' popup: check the details, pick a category, confirm."""
 
-    def __init__(self, data: ReceiptData, **kw):
+    def __init__(self, data: ReceiptData, image_path: str | None = None, **kw):
         super().__init__(auto_dismiss=False, **kw)
         a = app()
         self.data = data
+        self.image_path = image_path
         sugg = a.svc.receipt_suggestion(data.payee_name, data.payee_vpa)
         cats = a.db.list_categories()
         usage = a.db.category_usage()
@@ -221,7 +231,8 @@ class ReceiptSheet(BottomSheet):
             name = ""
         try:
             p = a.svc.record_receipt(amount, name, vpa, self.data.upi_ref, self.data.when, self.selected,
-                                     note=self.note.text, app=self.data.app, status=self.data.status)
+                                     note=self.note.text, app=self.data.app, status=self.data.status,
+                                     receipt_image=self.image_path, receipts_dir=a.receipts_dir)
         except DuplicateReceipt as e:
             dup = e.payment   # "e" no longer exists once the except block ends
             self.dismiss()

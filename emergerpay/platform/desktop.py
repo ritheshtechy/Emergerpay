@@ -12,8 +12,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from ..core.upi_apps import UPI_APPS, UPIApp
-from .base import Platform, UPIResultCallback
+from .base import Platform
 
 log = logging.getLogger("emergerpay.desktop")
 
@@ -34,26 +33,6 @@ class DesktopPlatform(Platform):
         except ImportError:
             pass
         return Path.home() / ".emergerpay"
-
-    def installed_upi_apps(self) -> list[UPIApp]:
-        return UPI_APPS[:4]
-
-    def launch_upi(self, uri: str, app: UPIApp | None, on_result: UPIResultCallback) -> bool:
-        from ..ui.simulator import UPISimulator
-
-        log.info("Launching UPI intent: %s (app=%s)", uri, app.key if app else "chooser")
-        UPISimulator(uri=uri, app_name=app.name if app else "UPI app", on_result=on_result).open()
-        return True
-
-    def open_upi_app(self, app: UPIApp) -> bool:
-        log.info("Opening %s (simulated). Pay there, then come back to EMerger Pay.", app.name)
-        try:
-            from ..ui.widgets import toast
-
-            toast(f"{app.name} opened (simulated). Pay there, then come back.")
-        except Exception:  # pragma: no cover
-            pass
-        return True
 
     def ocr_image(self, path: str) -> str:
         # Desktop: use Tesseract if installed; otherwise the user types the details.

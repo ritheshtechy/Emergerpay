@@ -90,6 +90,7 @@ class Payment:
     synced: bool = False
     raw_qr: str = ""       # original QR text, so a retry sends exactly the same QR
     sent_tr: str = ""      # the tr we sent to the UPI app ("" when none was sent)
+    receipt_path: str = ""  # the receipt screenshot kept with this expense
     # Joined, read-only convenience fields.
     payee_vpa: str = ""
     payee_name: str = ""

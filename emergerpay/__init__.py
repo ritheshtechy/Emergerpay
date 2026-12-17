@@ -1,4 +1,4 @@
-"""EMerger Pay: scan any UPI QR, pay through your UPI app, tag every rupee."""
+"""EMerger: share any UPI payment receipt, tag the expense, see where your money goes."""
 
-__version__ = "0.2.0"
-APP_NAME = "EMerger Pay"
+__version__ = "0.3.0"
+APP_NAME = "EMerger"

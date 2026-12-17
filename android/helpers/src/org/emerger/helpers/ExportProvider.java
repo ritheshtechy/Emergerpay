@@ -104,7 +104,7 @@ public class ExportProvider extends ContentProvider {
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, src.getName());
         v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/EMerger Pay");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/EMerger");
         Uri dest = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
         if (dest == null) return null;
         try (InputStream in = new FileInputStream(src); OutputStream out = cr.openOutputStream(dest)) {

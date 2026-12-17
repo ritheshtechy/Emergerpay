@@ -1,4 +1,4 @@
-"""EMerger Pay entry point (Buildozer packages this file)."""
+"""EMerger entry point (Buildozer packages this file)."""
 
 import os
 

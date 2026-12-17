@@ -3,7 +3,6 @@ kivy>=2.3,<2.4
 pillow
 reportlab>=4
 plyer
-pyzbar            # also needs the system zbar library: apt install libzbar0 / brew install zbar
 
 # Backend
 fastapi>=0.110

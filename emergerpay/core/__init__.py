@@ -1,1 +1,1 @@
-"""Platform-independent core of EMerger Pay (no UI imports)."""
+"""Platform-independent core of EMerger (no UI imports)."""

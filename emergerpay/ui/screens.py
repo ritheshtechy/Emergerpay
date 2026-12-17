@@ -8,7 +8,6 @@ from decimal import Decimal
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.metrics import dp
-from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
 from kivy.uix.screenmanager import Screen
@@ -83,6 +82,13 @@ def row(*widgets, height=None, spacing=dp(10)) -> BoxLayout:
 
 def gap(h=dp(8)) -> Widget:
     return Widget(size_hint_y=None, height=h)
+
+
+def payee_label(p) -> str:
+    """Who was paid: name, plus the UPI ID when there is a real one."""
+    vpa = p.payee_vpa if p.payee_vpa and not p.payee_vpa.startswith("receipt:") else ""
+    name = p.payee_name or vpa
+    return f"{name} ({vpa})" if vpa and name != vpa else name
 
 
 def status_colors(status: PaymentStatus):
@@ -200,9 +206,9 @@ class LoginScreen(BaseScreen):
         b = self.body
         b.clear_widgets()
         b.add_widget(gap(dp(20)))
-        b.add_widget(txt("[b]EMerger Pay[/b]", size=dp(30), color=T.BRAND))
-        b.add_widget(muted("Scan any UPI QR, pay through your UPI app, and tag every rupee with an expense "
-                           "category.", size=T.FONT))
+        b.add_widget(txt("[b]EMerger[/b]", size=dp(30), color=T.BRAND))
+        b.add_widget(muted("Pay in any UPI app, share the receipt to EMerger, and see where every rupee goes.",
+                           size=T.FONT))
         b.add_widget(gap(dp(12)))
         self.err = muted("", color=T.DANGER)
         if self.stage == "mobile":
@@ -314,7 +320,7 @@ class LockScreen(BaseScreen):
         self.pin = ""
         b.add_widget(gap(dp(20)))
         b.add_widget(txt("[b]Enter app PIN[/b]", size=T.FONT_LG, halign="center"))
-        b.add_widget(muted("This is your EMerger Pay lock, not your UPI PIN.", halign="center"))
+        b.add_widget(muted("This is your EMerger lock, not your UPI PIN.", halign="center"))
         self.dots = txt("", size=dp(30), halign="center")
         b.add_widget(self.dots)
         self.msg = muted("", halign="center")
@@ -366,7 +372,7 @@ class LockScreen(BaseScreen):
 
 # ==================================================================== home
 class HomeScreen(BaseScreen):
-    title = "EMerger Pay"
+    title = "EMerger"
     back = False
     nav = True
 
@@ -384,20 +390,21 @@ class HomeScreen(BaseScreen):
                                 "able to read your data.", size=T.FONT_SM, color=T.WARN))
             b.add_widget(warn)
 
-        scan = AppButton(text=_("Scan & Pay"), height=dp(76), font_size=T.FONT_LG)
-        scan.bind(on_release=lambda *_: a.go("scan"))
-        b.add_widget(scan)
-        add = secondary(text="Add from receipt")
+        how = Card(bg=T.BRAND_BG, border=T.BRAND)
+        how.add_widget(txt("[b]Track every UPI payment[/b]", color=T.BRAND_DARK))
+        how.add_widget(muted("1. Pay in Google Pay, PhonePe, Paytm or any UPI app.\n"
+                             "2. On the success screen tap [b]Share[/b] and choose [b]EMerger[/b].\n"
+                             "3. Pick what the expense was and confirm.", color=T.BRAND_DARK))
+        add = AppButton(text="Add from receipt", height=dp(64), font_size=T.FONT_LG)
         add.bind(on_release=lambda *_: a.open_import())
-        b.add_widget(add)
-        b.add_widget(muted("Paid in another app? Tap Share on its success screen and choose EMerger Pay.",
-                           halign="center"))
+        how.add_widget(add)
+        b.add_widget(how)
 
         summary = monthly_summary(a.db, month_key(a.svc.now()))
         card = Card()
         card.add_widget(muted(_("This month")))
         card.add_widget(txt(f"[b]{format_inr(summary.total)}[/b]", size=T.FONT_XL))
-        card.add_widget(muted(f"{summary.count} payments" + (
+        card.add_widget(muted(f"{summary.count} expenses" + (
             f" · last month {format_inr(summary.previous_total)}" if summary.previous_total else "")))
         card_btn = secondary(text=_("Insights"))
         card_btn.bind(on_release=lambda *_: a.go("insights", root=True))
@@ -423,397 +430,15 @@ class HomeScreen(BaseScreen):
             c.add_widget(btn)
             b.add_widget(c)
 
-        favs = a.db.list_payees(favorites_only=True)
-        hdr = row(txt(f"[b]{_('Payees')}[/b]"), height=dp(36))
-        more = AppButton(text="All >", bg=(0, 0, 0, 0), fg=T.BRAND, size_hint_x=None, width=dp(70), height=dp(36))
-        more.bind(on_release=lambda *_: a.go("payees"))
-        hdr.add_widget(more)
-        b.add_widget(hdr)
-        if favs:
-            strip = BoxLayout(size_hint_y=None, height=dp(80), spacing=dp(14))
-            for p in favs[:5]:
-                col = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(60))
-                anchor = AnchorLayout(size_hint_y=None, height=dp(46))
-                anchor.add_widget(Avatar(text=p.display_name or p.vpa))
-                col.add_widget(anchor)
-                col.add_widget(Label(text=(p.display_name or p.vpa)[:10], color=T.MUTED, font_size=dp(11)))
-                tap = AppButton(text="", bg=(0, 0, 0, 0), size_hint=(None, None), size=(dp(60), dp(80)))
-                tap.bind(on_release=lambda _b, pid=p.id: a.pay_saved_payee(pid))
-                from kivy.uix.floatlayout import FloatLayout
-
-                fl = FloatLayout(size_hint_x=None, width=dp(60))
-                col.pos_hint = {"x": 0, "y": 0}
-                col.size_hint = (1, 1)
-                tap.pos_hint = {"x": 0, "y": 0}
-                fl.add_widget(col)
-                fl.add_widget(tap)
-                strip.add_widget(fl)
-            strip.add_widget(Widget())
-            b.add_widget(strip)
-        else:
-            b.add_widget(muted("Star a payee from a payment's details to pay them again without scanning."))
-
-        b.add_widget(txt(f"[b]{_('Recent payments')}[/b]"))
+        b.add_widget(txt("[b]Recent expenses[/b]"))
         recent = a.db.list_payments(limit=8)
         if not recent:
-            b.add_widget(muted("No payments yet. Scan & Pay, or share a payment receipt from any UPI app."))
+            b.add_widget(muted("No expenses yet. After your next UPI payment, tap Share on the success screen "
+                               "and choose EMerger."))
         lst = ListBox()
         for p in recent:
             lst.add_widget(payment_row(p, a.open_detail))
         b.add_widget(lst)
-
-
-# ==================================================================== scan
-class ScanScreen(BaseScreen):
-    """FR-3/FR-4: camera scan with flashlight, gallery import, paste."""
-
-    title = "Scan & Pay"
-    scroll = False
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.camera = None
-        self._ev = None
-        self.torch = False
-
-    def refresh(self):
-        a = app()
-        b = self.body
-        b.clear_widgets()
-        self.preview = AnchorLayout(size_hint_y=1)
-        b.add_widget(self.preview)
-        self.status = muted("Point the camera at a UPI QR code", halign="center")
-        b.add_widget(self.status)
-        tools = row(spacing=dp(8))
-        self.torch_btn = secondary(text="Flash: off")
-        self.torch_btn.bind(on_release=lambda *_: self.toggle_torch())
-        gal = secondary(text="Gallery")
-        gal.bind(on_release=lambda *_: a.platform.pick_image(self.on_image))
-        paste = secondary(text="Paste link")
-        paste.bind(on_release=lambda *_: self.paste_dialog())
-        for w in (self.torch_btn, gal, paste):
-            tools.add_widget(w)
-        b.add_widget(tools)
-        a.platform.request_camera(self._start_camera)
-
-    def _start_camera(self, granted: bool):
-        self.preview.clear_widgets()
-        if not granted:
-            self.preview.add_widget(txt("Camera permission is needed to scan QR codes. You can still import "
-                                        "a QR image from your gallery.", halign="center"))
-            return
-        try:
-            from kivy.uix.camera import Camera
-
-            # 640x480 is supported by practically every phone camera.
-            cam = Camera(index=0, play=True, resolution=(640, 480), allow_stretch=True, keep_ratio=True,
-                         size_hint=(None, None))
-        except Exception as e:  # no camera provider (e.g. headless desktop)
-            self.camera = None
-            self.preview.add_widget(txt(f"Camera unavailable ({type(e).__name__}). Use Gallery or Paste link.",
-                                        halign="center", color=T.MUTED))
-            return
-        from kivy.graphics import PopMatrix, PushMatrix, Rotate
-        from kivy.uix.relativelayout import RelativeLayout
-
-        # The phone's camera sensor is mounted sideways: rotate the preview
-        # so it appears upright. QR decoding works in any orientation.
-        angle = app().platform.camera_rotation()
-        holder = RelativeLayout()
-        with cam.canvas.before:
-            PushMatrix()
-            rot = Rotate(angle=-angle, origin=cam.center)
-        with cam.canvas.after:
-            PopMatrix()
-
-        def place(*_):
-            w, h = holder.size
-            cam.size = (h, w) if angle in (90, 270) else (w, h)
-            cam.center = (w / 2, h / 2)
-            rot.origin = cam.center
-
-        holder.bind(size=place)
-        holder.add_widget(cam)
-        self.preview.add_widget(holder)
-        self.camera = cam
-        self._ev = Clock.schedule_interval(self._scan_frame, 0.35)
-
-    def _scan_frame(self, dt):
-        cam = self.camera
-        if not cam or not cam.texture:
-            return
-        from ..core.qr_decode import DecoderUnavailable, decode_gray, decode_rgba, first_upi
-
-        core = getattr(cam, "_camera", None)
-        try:
-            frame = core.grab_frame() if hasattr(core, "grab_frame") else None
-            if frame:
-                # Android: raw NV21 frame; its first w*h bytes are the grayscale image.
-                w, h = core._resolution
-                found = first_upi(decode_gray(frame, w, h))
-            else:
-                tex = cam.texture
-                found = first_upi(decode_rgba(tex.pixels, tex.width, tex.height))
-        except DecoderUnavailable as e:
-            self.status.text = str(e)
-            self._stop()
-            return
-        except Exception:  # a bad frame must never crash the scanner
-            return
-        if found:
-            app().platform.vibrate()
-            self._stop()
-            app().handle_qr_text(found)
-
-    def toggle_torch(self):
-        self.torch = not self.torch
-        ok = app().platform.set_torch(self.torch, self.camera)
-        if not ok:
-            self.torch = False
-            toast("Flashlight not available on this device")
-        self.torch_btn.text = f"Flash: {'on' if self.torch else 'off'}"
-
-    def on_image(self, path):
-        if not path:
-            return
-        from ..core.qr_decode import DecoderUnavailable, decode_file, first_upi
-
-        try:
-            found = first_upi(decode_file(path))
-        except DecoderUnavailable as e:
-            toast(str(e))
-            return
-        except Exception:
-            toast("Couldn't read that image")
-            return
-        if not found:
-            toast("No QR code found in that image")
-            return
-        self._stop()
-        app().handle_qr_text(found)
-
-    def paste_dialog(self):
-        from kivy.core.clipboard import Clipboard
-        from kivy.uix.popup import Popup
-
-        box = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(10))
-        ti = field("upi://pay?pa=...", text=(Clipboard.paste() or "").strip()[:500])
-        box.add_widget(ti)
-        go = AppButton(text=_("Continue"))
-        box.add_widget(go)
-        pop = Popup(title="Paste UPI link", content=box, size_hint=(0.92, None), height=dp(220))
-        go.bind(on_release=lambda *_: (pop.dismiss(), self._stop(), app().handle_qr_text(ti.text)))
-        pop.open()
-
-    def _stop(self):
-        if self._ev:
-            self._ev.cancel()
-            self._ev = None
-        if self.camera:
-            self.camera.play = False
-        if self.torch:
-            app().platform.set_torch(False, self.camera)
-            self.torch = False
-
-    def on_leave(self, *a):
-        self._stop()
-        if self.camera:
-            # Release the camera now. Kivy only releases it when the object is
-            # garbage-collected, and until then reopening the scanner fails.
-            core = getattr(self.camera, "_camera", None)
-            if hasattr(core, "_release_camera"):
-                try:
-                    core._release_camera()
-                except Exception:
-                    pass
-            self.preview.clear_widgets()
-            self.camera = None
-
-
-# ================================================================== amount
-class AmountScreen(BaseScreen):
-    """Payee + amount entry (FR-6, FR-7, FR-8, FR-9)."""
-
-    title = "Enter amount"
-
-    def refresh(self):
-        a = app()
-        scan = a.flow.scan
-        payload = scan.payload
-        b = self.body
-        b.clear_widgets()
-
-        card = Card()
-        top = row(Avatar(text=payload.display_name), height=dp(46), spacing=dp(12))
-        names = BoxLayout(orientation="vertical")
-        names.add_widget(txt(f"[b]{esc(payload.display_name)}[/b]", size=T.FONT_LG))
-        names.add_widget(muted(esc(payload.pa)))
-        top.add_widget(names)
-        card.add_widget(top)
-        tags = BoxLayout(size_hint_y=None, height=dp(24), spacing=dp(6))
-        if payload.is_merchant:
-            tags.add_widget(Badge(text="Merchant", fg=T.OK, bg=T.OK_BG))
-            if a.svc.direct_payment_reason(payload) == "qr_only":
-                tags.add_widget(Badge(text="Pay by QR scan only", fg=T.WARN, bg=T.WARN_BG))
-        else:
-            tags.add_widget(Badge(text="Personal UPI ID", fg=T.MUTED, bg=T.LINE))
-        if scan.payee:
-            tags.add_widget(Badge(text="Paid before", fg=T.BRAND, bg=T.BRAND_BG))
-        tags.add_widget(Widget())
-        card.add_widget(tags)
-        b.add_widget(card)
-
-        for w in scan.warnings:
-            wc = Card(bg=T.DANGER_BG if w.kind.value == "flagged_payee" else T.WARN_BG,
-                      border=T.DANGER if w.kind.value == "flagged_payee" else T.WARN)
-            wc.add_widget(txt(w.message, size=T.FONT_SM,
-                              color=T.DANGER if w.kind.value == "flagged_payee" else T.WARN))
-            b.add_widget(wc)
-
-        locked = payload.amount_locked
-        self.amount_lbl = txt("", size=dp(40), bold=True, halign="center")
-        b.add_widget(self.amount_lbl)
-        if locked:
-            b.add_widget(muted("Amount is fixed by this QR code and can't be changed.", halign="center"))
-            a.flow.amount_text = f"{payload.am:.2f}"
-            self.keypad = None
-        else:
-            self.keypad = Keypad(size_hint_y=None, height=dp(240))
-            self.keypad.value = a.flow.amount_text
-            self.keypad.bind(value=lambda _k, v: self._amount(v))
-        self.note = field(_("Note (optional)"), text=a.flow.note or payload.tn, max_len=50)
-        b.add_widget(self.note)
-        self.err = muted("", color=T.DANGER)
-        b.add_widget(self.err)
-        if self.keypad:
-            b.add_widget(self.keypad)
-        self._amount(a.flow.amount_text)
-        nxt = AppButton(text=_("Continue"))
-        nxt.bind(on_release=lambda *_: self.next())
-        self.set_footer(nxt)
-
-    def _amount(self, v):
-        app().flow.amount_text = v
-        self.amount_lbl.text = "₹" + (v or "0")
-
-    def next(self):
-        a = app()
-        a.flow.note = self.note.text
-        try:
-            amount = parse_amount(a.flow.amount_text)
-        except ValueError as e:
-            self.err.text = str(e)
-            return
-        warnings = a.svc.amount_warnings(a.flow.scan.payload, amount)
-        blocking = [w for w in warnings if w.blocking]
-        if blocking:
-            self.err.text = blocking[0].message
-            return
-        a.flow.amount_warnings = warnings
-        a.go("confirm")
-
-
-# ================================================================= confirm
-class ConfirmScreen(BaseScreen):
-    """FR-10: review then hand off to the UPI app."""
-
-    title = "Confirm payment"
-
-    def refresh(self):
-        a = app()
-        f = a.flow
-        p = f.scan.payload
-        b = self.body
-        b.clear_widgets()
-        card = Card()
-        card.add_widget(muted("Paying"))
-        card.add_widget(txt(f"[b]{esc(p.display_name)}[/b]", size=T.FONT_LG))
-        card.add_widget(muted(f"UPI ID: [b]{esc(p.pa)}[/b]"))
-        card.add_widget(gap(dp(4)))
-        card.add_widget(txt(f"[b]{format_inr(parse_amount(f.amount_text))}[/b]", size=T.FONT_XL))
-        if f.note:
-            card.add_widget(muted(f"Note: {esc(f.note)}"))
-        b.add_widget(card)
-        for w in f.amount_warnings:
-            wc = Card(bg=T.WARN_BG, border=T.WARN)
-            wc.add_widget(txt(w.message, color=T.WARN, size=T.FONT_SM))
-            b.add_widget(wc)
-
-        apps = a.platform.installed_upi_apps()
-        if not apps:
-            nc = Card(bg=T.DANGER_BG, border=T.DANGER)
-            nc.add_widget(txt("No UPI app found on this phone. Install one to pay:", color=T.DANGER))
-            from ..core.upi_apps import UPI_APPS
-
-            for u in UPI_APPS[:4]:
-                ib = secondary(text=f"Install {u.name}")
-                ib.bind(on_release=lambda _b, url=u.install_url: a.platform.open_url(url))
-                nc.add_widget(ib)
-            b.add_widget(nc)
-            self.set_footer()
-            return
-
-        b.add_widget(txt("[b]Pay using[/b]"))
-        chips = StackLayout(size_hint_y=None, spacing=dp(8))
-        chips.bind(minimum_height=chips.setter("height"))
-        pref = a.flow.upi_app or (a.db.get_user().preferred_upi_app if a.db.get_user() else "") or \
-            a.db.get_setting("preferred_upi_app", "")
-        any_chip = Chip(text="Ask every time", group="upiapp", value="", allow_no_selection=False,
-                        state="down" if not pref else "normal")
-        chips.add_widget(any_chip)
-        for u in apps:
-            c = Chip(text=u.name, group="upiapp", value=u.key, allow_no_selection=False,
-                     state="down" if u.key == pref else "normal")
-            chips.add_widget(c)
-        for c in chips.children:
-            c.bind(on_release=lambda ch: setattr(a.flow, "upi_app", ch.value))
-        a.flow.upi_app = pref if any(u.key == pref for u in apps) else ""
-        b.add_widget(chips)
-        b.add_widget(muted("You'll enter your UPI PIN inside the UPI app. After paying, if you stay on the UPI "
-                           "app's success screen, press [b]Back[/b] to return here and tag the expense."))
-        def go_pay(btn):
-            btn.disabled = True          # one tap = one payment, even on a double tap
-            Clock.schedule_once(lambda dt: setattr(btn, "disabled", False), 3)
-            a.launch_payment()
-
-        reason = a.svc.direct_payment_reason(p)
-        if reason is None:
-            direct = AppButton(text="UPI app declines it? Pay directly in the UPI app",
-                               bg=(0, 0, 0, 0), fg=T.BRAND, font_size=T.FONT_SM)
-            direct.bind(on_release=lambda *_: a.open_pay_direct())
-            b.add_widget(direct)
-            pay = AppButton(text=_("Pay with UPI app"))
-            pay.bind(on_release=go_pay)
-        else:
-            # Google Pay and PhonePe usually refuse person-to-person payments
-            # started by another app, so paying inside the UPI app comes first.
-            why = {
-                "person": "This is a person's UPI ID. Google Pay and PhonePe usually decline person-to-person "
-                          "payments started from another app, so you'll pay inside your UPI app and we'll "
-                          "record it here.",
-                "qr_only": "This is a small merchant that UPI rules allow to be paid only by scanning its QR "
-                           "inside a UPI app (a link from another app is refused). You'll scan it in your UPI "
-                           "app and we'll record it here.",
-                "declined_before": "Your UPI app declined an automatic payment to this payee before, so you'll "
-                                   "pay inside your UPI app and we'll record it here.",
-            }[reason]
-            note = Card(bg=T.BRAND_BG, border=T.BRAND)
-            note.add_widget(muted(why, color=T.BRAND_DARK))
-            b.add_widget(note)
-            auto = AppButton(text="Try automatic hand-off instead", bg=(0, 0, 0, 0), fg=T.MUTED,
-                             font_size=T.FONT_SM)
-            auto.bind(on_release=go_pay)
-            b.add_widget(auto)
-            pay = AppButton(text="Pay in your UPI app")
-            pay.bind(on_release=lambda *_: a.open_pay_direct())
-        self.set_footer(pay)
-
-    def on_enter(self, *a):
-        if app().db.get_setting("secure_confirm", "1") == "1":
-            app().platform.set_secure_screen(True)
-
-    def on_leave(self, *a):
-        app().platform.set_secure_screen(False)
 
 
 # ============================================================ status check
@@ -866,25 +491,13 @@ class ResultScreen(BaseScreen):
         badge.add_widget(txt(f"[b]{heading}[/b]", color=fg, size=T.FONT_LG, halign="center"))
         b.add_widget(badge)
         b.add_widget(txt(f"[b]{format_inr(p.amount)}[/b]", size=T.FONT_XL, halign="center"))
-        b.add_widget(muted(f"to {esc(p.payee_name or p.payee_vpa)} ({esc(p.payee_vpa)})", halign="center"))
+        b.add_widget(muted(f"to {esc(payee_label(p))}", halign="center"))
         if p.upi_txn_id:
             b.add_widget(muted(f"UPI ref: {esc(p.upi_txn_id)}", halign="center"))
         if p.status is PaymentStatus.FAILED:
             if p.failure_reason:
                 b.add_widget(muted(esc(p.failure_reason), halign="center"))
-            why = Card(bg=T.WARN_BG, border=T.WARN)
-            why.add_widget(txt("[b]Declined for security reasons or a limit?[/b]", color=T.WARN, size=T.FONT_SM))
-            why.add_widget(muted("UPI apps such as Google Pay and PhonePe often refuse payments started from "
-                                 "another app, especially to a person's UPI ID. No money was taken. Paying "
-                                 "inside the UPI app itself works, and you can still tag it here.",
-                                 color=T.WARN))
-            direct = AppButton(text="Pay directly in UPI app", bg=T.WARN)
-            direct.bind(on_release=lambda *_: a.open_pay_direct(p.id))
-            why.add_widget(direct)
-            b.add_widget(why)
-            retry = secondary(text=_("Retry"))
-            retry.bind(on_release=lambda *_: a.retry_payment(p.id))
-            b.add_widget(retry)
+            b.add_widget(muted("Failed payments aren't counted in your spending.", halign="center"))
         elif p.status.is_open:
             b.add_widget(muted("We'll remind you to confirm this payment later.", halign="center"))
         elif p.status.is_paid:
@@ -997,7 +610,7 @@ class HistoryScreen(BaseScreen):
 
 # ================================================================== detail
 class DetailScreen(BaseScreen):
-    title = "Payment details"
+    title = "Expense details"
 
     def refresh(self):
         a = app()
@@ -1006,19 +619,19 @@ class DetailScreen(BaseScreen):
         b.clear_widgets()
         if not p:
             return
-        payee = a.db.get_payee(p.payee_id)
         exp = a.db.get_expense(p.id)
         fg, bg = status_colors(p.status)
         card = Card()
         card.add_widget(txt(f"[b]{format_inr(p.amount)}[/b]", size=T.FONT_XL))
         card.add_widget(Badge(text=p.status.label, fg=fg, bg=bg))
-        card.add_widget(txt(f"[b]{esc(p.payee_name or p.payee_vpa)}[/b]"))
-        card.add_widget(muted(esc(p.payee_vpa)))
+        card.add_widget(txt(f"[b]{esc(p.payee_name or payee_label(p))}[/b]"))
+        vpa = p.payee_vpa if not p.payee_vpa.startswith("receipt:") else ""
+        if vpa:
+            card.add_widget(muted(esc(vpa)))
         lines = [("Date", f"{p.initiated_at:%d %b %Y, %I:%M %p}" if p.initiated_at else "")]
         if p.upi_txn_id:
             lines.append(("UPI ref", p.upi_txn_id))
-        lines.append(("Our ref", p.tr_ref))
-        if p.upi_app:
+        if p.upi_app and p.upi_app != "receipt":
             lines.append(("Paid via", app_name(p.upi_app)))
         if p.note:
             lines.append(("Payment note", p.note))
@@ -1044,25 +657,27 @@ class DetailScreen(BaseScreen):
             cc.add_widget(edit)
             b.add_widget(cc)
 
+        if p.receipt_path:
+            from pathlib import Path
+
+            from kivy.uix.image import Image
+
+            if Path(p.receipt_path).exists():
+                rc = Card()
+                rc.add_widget(txt("[b]Receipt[/b]"))
+                rc.add_widget(Image(source=p.receipt_path, size_hint_y=None, height=dp(420), fit_mode="contain"))
+                b.add_widget(rc)
+
         actions = []
         if p.status.is_open:
             actions.append(("Update status", lambda: a.ask_status(p.id), None))
-        if p.status is PaymentStatus.FAILED:
-            actions.append(("Pay directly in UPI app", lambda: a.open_pay_direct(p.id), None))
-            actions.append((_("Retry"), lambda: a.retry_payment(p.id), None))
         if p.status.is_paid:
-            actions.append(("Pay again", lambda: a.pay_saved_payee(p.payee_id, p.amount), None))
-            if p.status is PaymentStatus.PAID_UNVERIFIED:
-                actions.append(("Mark verified (checked bank SMS)",
-                                lambda: (a.svc.mark_verified(p.id), self.refresh(), a.sync_soon()), None))
             actions.append(("Mark refunded", lambda: confirm_dialog(
                 "Mark refunded?", "Refunded payments are excluded from your spend totals.",
                 lambda: (a.svc.mark_refunded(p.id), self.refresh(), a.sync_soon()), yes="Mark refunded"), None))
-        if payee:
-            fav = payee.is_favorite
-            actions.append(("Remove from saved payees" if fav else "Save payee (favorite)",
-                            lambda: (a.db.set_payee_favorite(payee.id, not fav), self.refresh()), None))
-            actions.append(("Report this UPI ID as suspicious", lambda: a.report_payee(payee.vpa), T.DANGER))
+        actions.append(("Delete expense", lambda: confirm_dialog(
+            "Delete this expense?", "It will be removed from your history and totals, with its receipt.",
+            lambda: a.delete_expense(p.id), yes="Delete", danger=True), T.DANGER))
         for label, fn, color in actions:
             btn = secondary(text=label)
             if color:
@@ -1270,7 +885,7 @@ class BudgetsScreen(BaseScreen):
 
 # ================================================================== payees
 class PayeesScreen(BaseScreen):
-    """FR-24: saved payees for repeat payments."""
+    """Everyone you've paid, with how much in total."""
 
     title = "Payees"
 
@@ -1278,33 +893,29 @@ class PayeesScreen(BaseScreen):
         a = app()
         b = self.body
         b.clear_widgets()
-        payees = a.db.list_payees()
-        if not payees:
-            b.add_widget(muted("Payees you pay will appear here."))
-        for p in sorted(payees, key=lambda x: (not x.is_favorite, (x.display_name or x.vpa).lower())):
+        totals: dict[int, list] = {}
+        for p in a.db.list_payments(statuses=[PaymentStatus.PAID_UNVERIFIED, PaymentStatus.PAID_VERIFIED]):
+            t = totals.setdefault(p.payee_id, [Decimal("0"), 0, p])
+            t[0] += p.amount
+            t[1] += 1
+        if not totals:
+            b.add_widget(muted("People and shops you pay will appear here."))
+        for amount, count, p in sorted(totals.values(), key=lambda t: t[0], reverse=True):
             card = Card(padding=dp(12))
-            top = row(Avatar(text=p.display_name or p.vpa), height=dp(44), spacing=dp(12))
+            top = row(Avatar(text=p.payee_name or p.payee_vpa), height=dp(44), spacing=dp(12))
             nm = BoxLayout(orientation="vertical")
-            nm.add_widget(txt(("[color=#b45309]Saved[/color] " if p.is_favorite else "") + f"[b]{esc(p.display_name or p.vpa)}[/b]"))
-            nm.add_widget(muted(esc(p.vpa) + ("  · [color=#b91c1c]reported[/color]" if a.svc.is_flagged(p.vpa) else "")))
+            nm.add_widget(txt(f"[b]{esc(p.payee_name or payee_label(p))}[/b]"))
+            nm.add_widget(muted(f"{count} payment{'s' if count != 1 else ''} · {format_inr(amount)}"))
             top.add_widget(nm)
             card.add_widget(top)
-            btns = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-            pay = AppButton(text="Pay", height=dp(44))
-            pay.bind(on_release=lambda _b, pid=p.id: a.pay_saved_payee(pid))
-            star = secondary(text="Unsave" if p.is_favorite else "Save", height=dp(44))
-            star.bind(on_release=lambda _b, pp=p: (a.db.set_payee_favorite(pp.id, not pp.is_favorite),
-                                                    self.refresh()))
-            hist = secondary(text="History", height=dp(44))
-            hist.bind(on_release=lambda _b, pp=p: self.show_history(pp))
-            for w in (pay, star, hist):
-                btns.add_widget(w)
-            card.add_widget(btns)
+            hist = secondary(text="See payments", height=dp(44))
+            hist.bind(on_release=lambda _b, name=(p.payee_name or p.payee_vpa): self.show_history(name))
+            card.add_widget(hist)
             b.add_widget(card)
 
-    def show_history(self, payee):
+    def show_history(self, text):
         h = app().sm.get_screen("history")
-        h.search.text = payee.vpa
+        h.search.text = text
         app().go("history", root=True)
 
 
@@ -1365,24 +976,6 @@ class SettingsScreen(BaseScreen):
             lock.add_widget(on)
         b.add_widget(lock)
 
-        # Payments
-        pay = Card()
-        pay.add_widget(txt("[b]Payments[/b]"))
-        pay.add_widget(muted("Preferred UPI app"))
-        chips = StackLayout(size_hint_y=None, spacing=dp(6))
-        chips.bind(minimum_height=chips.setter("height"))
-        pref = a.db.get_setting("preferred_upi_app", "")
-        for key, label in [("", "Ask every time")] + [(u.key, u.name) for u in a.platform.installed_upi_apps()]:
-            c = Chip(text=label, group="prefapp", value=key, allow_no_selection=False,
-                     state="down" if key == pref else "normal")
-            c.bind(on_release=lambda ch: a.set_preferred_app(ch.value))
-            chips.add_widget(c)
-        pay.add_widget(chips)
-        sc = a.db.get_setting("secure_confirm", "1") == "1"
-        scb = secondary(text=f"Block screenshots on confirm screen: {'on' if sc else 'off'}")
-        scb.bind(on_release=lambda *_: (a.db.set_setting("secure_confirm", "0" if sc else "1"), self.refresh()))
-        pay.add_widget(scb)
-        b.add_widget(pay)
 
         # Reminders
         rem = Card()
@@ -1409,7 +1002,7 @@ class SettingsScreen(BaseScreen):
         for label, fn in (
             ("Manage categories", lambda: a.go("categories")),
             ("Budgets", lambda: a.go("budgets")),
-            ("Saved payees", lambda: a.go("payees")),
+            ("Payees", lambda: a.go("payees")),
             ("Export this month (CSV)", lambda: a.export("csv", "month")),
             ("Export this month (PDF)", lambda: a.export("pdf", "month")),
             ("Export last 12 months (CSV)", lambda: a.export("csv", "year")),
@@ -1471,7 +1064,8 @@ class SettingsScreen(BaseScreen):
 
         from .. import __version__
 
-        b.add_widget(muted(f"EMerger Pay v{__version__} · We never ask for your UPI PIN.", halign="center"))
+        b.add_widget(muted(f"EMerger v{__version__} · We never ask for your UPI PIN or bank details.",
+                           halign="center"))
 
     def set_pin(self, p1, p2):
         if p1 != p2:

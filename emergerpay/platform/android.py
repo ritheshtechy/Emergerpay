@@ -13,12 +13,10 @@ from typing import Callable
 
 from kivy.clock import Clock
 
-from ..core.upi_apps import BY_PACKAGE, UPI_APPS, UPIApp
-from .base import Platform, UPIResultCallback
+from .base import Platform
 
 log = logging.getLogger("emergerpay.android")
 
-UPI_REQUEST = 4721
 DEVICE_AUTH_REQUEST = 4722
 PICK_IMAGE_REQUEST = 4723
 RESULT_OK = -1
@@ -82,88 +80,7 @@ class AndroidPlatform(Platform):
             log.exception("activity result handler failed")
 
     # ------------------------------------------------------------- UPI
-    def _upi_intent(self, uri: str):
-        intent = self.Intent(self.Intent.ACTION_VIEW)
-        intent.setData(self.Uri.parse(uri))
-        return intent
-
-    def installed_upi_apps(self) -> list[UPIApp]:
-        pm = self.activity.getPackageManager()
-        found = pm.queryIntentActivities(self._upi_intent("upi://pay?pa=test@upi&pn=t&am=1&cu=INR"), 0)
-        apps: list[UPIApp] = []
-        seen = set()
-        for i in range(found.size()):
-            info = found.get(i).activityInfo
-            pkg = info.packageName
-            if pkg in seen:
-                continue
-            seen.add(pkg)
-            known = BY_PACKAGE.get(pkg)
-            if known:
-                apps.append(known)
-            else:
-                label = jstr(found.get(i).loadLabel(pm)) or pkg
-                apps.append(UPIApp(pkg, label, pkg, "", ""))
-        order = {a.key: n for n, a in enumerate(UPI_APPS)}
-        return sorted(apps, key=lambda a: order.get(a.key, 99))
-
-    def launch_upi(self, uri: str, app: UPIApp | None, on_result: UPIResultCallback) -> bool:
-        intent = self._upi_intent(uri)
-        if app is not None:
-            intent.setPackage(app.android_package)
-        pm = self.activity.getPackageManager()
-        if intent.resolveActivity(pm) is None:
-            if app is None:
-                return False
-            # Preferred app was uninstalled: fall back to the chooser.
-            app = None
-            intent = self._upi_intent(uri)
-            if intent.resolveActivity(pm) is None:
-                return False
-        if app is None:
-            String = self.autoclass("java.lang.String")
-            intent = self.Intent.createChooser(intent, String("Pay with"))
-
-        def handler(result_code, data):
-            response = None
-            if data is not None:
-                response = data.getStringExtra("response")
-                if not response:
-                    extras = data.getExtras()
-                    if extras is not None:
-                        parts = []
-                        for key in extras.keySet().toArray():
-                            val = extras.get(key)
-                            parts.append(f"{jstr(key)}={jstr(val)}")
-                        response = "&".join(parts) or None
-            cancelled = result_code != RESULT_OK and not response
-            _main(on_result, response, cancelled)
-
-        self._handlers[UPI_REQUEST] = handler
-        self.activity.startActivityForResult(intent, UPI_REQUEST)
-        return True
-
-    def open_upi_app(self, app: UPIApp) -> bool:
-        intent = self.activity.getPackageManager().getLaunchIntentForPackage(app.android_package)
-        if intent is None:
-            return False
-        intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
-        self.activity.startActivity(intent)
-        return True
-
-    def open_url(self, url: str) -> None:
-        intent = self._upi_intent(url)
-        self.activity.startActivity(intent)
-
     # ------------------------------------------------------- permissions
-    def request_camera(self, on_done: Callable[[bool], None]) -> None:
-        from android.permissions import Permission, check_permission, request_permissions  # type: ignore
-
-        if check_permission(Permission.CAMERA):
-            on_done(True)
-            return
-        request_permissions([Permission.CAMERA], lambda perms, grants: _main(on_done, bool(grants and grants[0])))
-
     def pick_image(self, on_picked: Callable[[str | None], None]) -> None:
         intent = self.Intent(self.Intent.ACTION_GET_CONTENT)
         intent.setType("image/*")
@@ -200,7 +117,7 @@ class AndroidPlatform(Platform):
         self._share_handler = handler
 
     def take_shared(self, intent=None):
-        """Read a "Share" sent to EMerger Pay (receipt image and/or text), once."""
+        """Read a "Share" sent to EMerger (receipt image and/or text), once."""
         from .base import SharedItem
 
         intent = intent if intent is not None else self.activity.getIntent()
@@ -266,57 +183,7 @@ class AndroidPlatform(Platform):
                 except Exception:
                     pass
 
-    def set_torch(self, on: bool, camera_widget=None) -> bool:
-        # While the scanner preview is open the camera is held by Kivy, so the
-        # torch must be switched through that camera's own parameters.
-        try:
-            core = getattr(camera_widget, "_camera", None)
-            cam = getattr(core, "_android_camera", None)
-            if cam is not None:
-                params = cam.getParameters()
-                modes = params.getSupportedFlashModes()
-                want = "torch" if on else "off"
-                if modes is None or not modes.contains(want):
-                    return False
-                params.setFlashMode(want)
-                cam.setParameters(params)
-                return True
-            Context = self.autoclass("android.content.Context")
-            cm = self.activity.getSystemService(Context.CAMERA_SERVICE)
-            cm.setTorchMode(cm.getCameraIdList()[0], bool(on))
-            return True
-        except Exception:
-            log.info("Torch unavailable", exc_info=True)
-            return False
-
-    def camera_rotation(self) -> int:
-        """Degrees to rotate the back camera preview for the current display."""
-        try:
-            Camera = self.autoclass("android.hardware.Camera")
-            info = self.autoclass("android.hardware.Camera$CameraInfo")()
-            Camera.getCameraInfo(0, info)
-            rotation = self.activity.getWindowManager().getDefaultDisplay().getRotation()
-            degrees = [0, 90, 180, 270][rotation]
-            return (info.orientation - degrees + 360) % 360
-        except Exception:
-            return 90
-
     # ---------------------------------------------------------- security
-    def set_secure_screen(self, on: bool) -> None:
-        from android.runnable import run_on_ui_thread  # type: ignore
-
-        LayoutParams = self.autoclass("android.view.WindowManager$LayoutParams")
-        window = self.activity.getWindow()
-
-        @run_on_ui_thread
-        def apply():
-            if on:
-                window.addFlags(LayoutParams.FLAG_SECURE)
-            else:
-                window.clearFlags(LayoutParams.FLAG_SECURE)
-
-        apply()
-
     def is_device_compromised(self) -> bool:
         Build = self.autoclass("android.os.Build")
         if Build.TAGS and "test-keys" in str(Build.TAGS):
@@ -339,7 +206,7 @@ class AndroidPlatform(Platform):
 
     def authenticate_device(self, on_done: Callable[[bool], None]) -> None:
         """Device biometrics / screen lock via the system confirm-credential screen."""
-        intent = self._keyguard().createConfirmDeviceCredentialIntent("Unlock EMerger Pay", "")
+        intent = self._keyguard().createConfirmDeviceCredentialIntent("Unlock EMerger", "")
         if intent is None:
             on_done(False)
             return

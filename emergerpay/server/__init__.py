@@ -1,1 +1,1 @@
-"""EMerger Pay backend API."""
+"""EMerger backend API."""

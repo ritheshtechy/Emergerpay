@@ -1,4 +1,4 @@
-<!-- Lets EMerger Pay appear in the Share menu of Google Pay, PhonePe, Paytm,
+<!-- Lets EMerger appear in the Share menu of Google Pay, PhonePe, Paytm,
      the gallery, etc., for receipt screenshots and receipt text. -->
 <intent-filter>
     <action android:name="android.intent.action.SEND" />

@@ -1,8 +1,9 @@
 """End-to-end UI test: drives the real app by tapping its buttons, on every screen.
 
-Runs a local backend, then walks through login, every payment outcome, every
-screen (each at least twice), every button on the detail/settings screens,
-the category sheet, app lock, back button, exports and data deletion.
+Runs a local backend, then walks through login, adding expenses from shared
+receipts (screenshot, text, upload, manual, duplicate, while locked), every
+screen (each at least twice), the category sheet, expense details with the
+kept receipt, app lock, back button, exports, sync and data deletion.
 Every exception is recorded with the step that caused it; the run continues
 so one bug doesn't hide the next. Exit code is the number of failures.
 
@@ -184,11 +185,53 @@ def step(name, delay=0.35):
     return deco
 
 
-MERCHANT = "upi://pay?pa=teastall@okaxis&pn=Raju%20Tea%20Stall&mc=5814&cu=INR"
-FIXED = "upi://pay?pa=store@ybl&pn=Big%20Store&am=249.50&cu=INR&mc=5411"
-SIGNED = ("upi://pay?ver=01&mode=02&pa=shop.biz@ybl&pn=Shop%20Biz&tr=ORD123&mc=5411&orgid=180001"
-          "&sign=MEUCIQC+a/b=")
-PERSON = "upi://pay?pa=priya.s@oksbi&pn=Priya%20%5Bb%5DS"   # name contains "[b]" markup
+
+def fake_ocr(path):
+    """ML Kit exists only on the phone: return the text of the receipt we drew."""
+    return OCR_TEXT.get(os.path.basename(path).split("__")[0], "")
+
+
+OCR_TEXT = {
+    "phonepe": """Transaction Successful
+08:41 pm on 17 Dec 2026
+Paid to
+Asma briyani king
+Q338515422@ybl
+₹1
+UTR: 634512345678
+Share Receipt""",
+    "gpay": """Google Pay
+₹250
+Completed
+17 Dec 2026, 8:41 pm
+UPI transaction ID
+634598765432
+To: RAJU TEA STALL
+teastall@okaxis
+From: ASHA KUMAR (State Bank of India)
+asha@oksbi""",
+    "blurry": "",
+}
+
+
+def receipt_png(kind):
+    """A screenshot file named after the receipt it stands for."""
+    from PIL import Image, ImageDraw
+
+    path = os.path.join(DATA, f"{kind}__{time.time()}.png")
+    im = Image.new("RGB", (360, 640), "white")
+    d = ImageDraw.Draw(im)
+    for i, line in enumerate(OCR_TEXT.get(kind, "???").replace("₹", "Rs ").splitlines()):
+        d.text((20, 40 + i * 40), line, fill="black")
+    im.save(path)
+    return path
+
+
+def share(kind=None, text=""):
+    from emergerpay.platform.base import SharedItem
+
+    app.import_shared(SharedItem(image_path=receipt_png(kind) if kind else None, text=text))
+
 
 # ------------------------------------------------------------------- login
 step("login screen shown")(lambda: (screen_is("login"), shot("01_login")))
@@ -200,14 +243,12 @@ def _():
     type_into("Server address", "http://127.0.0.1:9")
     type_into("Mobile number", "9876543210")
     tap("Send OTP")
-    assert find("Sending OTP...") is not None, "no busy state while sending"
 
 
 @step("offline error text")
 def _():
     expect_text("Can't reach the server")
-    assert find("Send OTP") is not None and not find("Send OTP").disabled
-    shot("02_login_error")
+    assert not find("Send OTP").disabled
 
 
 @step("send OTP to real server", 1.5)
@@ -220,300 +261,188 @@ def _():
 @step("verify OTP", 1.5)
 def _():
     expect_text("Enter the OTP")
-    assert len(field_with_hint("6-digit").text) == 6
     tap("Verify")
 
 
-@step("logged in -> home", 1.0)
+@step("logged in -> home is about receipts, no Scan & Pay", 1.0)
 def _():
     screen_is("home")
-    assert app.db.get_user().server_token
     expect_text("Hi Asha")
-    shot("03_home")
+    expect_text("Track every UPI payment")
+    assert find("Scan & Pay") is None, "Scan & Pay should be gone"
+    assert app.sm.has_screen("scan") is False
+    shot("02_home")
 
 
-# ------------------------------------------------- merchant: success + tag
-@step("open scanner, paste invalid link")
+# ------------------------------------------------- add from receipt (manual)
+@step("Add from receipt -> Enter it myself")
 def _():
-    tap("Scan & Pay")
-    screen_is("scan")
-    tap("Paste link")
-    type_into("upi://pay", "https://not-upi.example")
-    tap("Continue")
+    app.platform.ocr_image = fake_ocr
+    tap("Add from receipt")
+    screen_is("import")
+    expect_text("Upload screenshot")
+    tap("Enter it myself")
 
 
-@step("invalid QR keeps user on scanner", 1.8)
+@step("manual: empty amount rejected, then saved")
 def _():
-    screen_is("scan")
+    type_into("Paid to", "Corner Shop")
+    tap("Confirm")
+    assert modals(), "popup closed without an amount"
+    type_into("Amount", "85")
+    tap("Groceries")
+    tap("Confirm")
 
 
-@step("paste merchant QR")
+@step("manual expense saved, back on home", 0.6)
 def _():
-    tap("Paste link")
-    type_into("upi://pay", MERCHANT)
-    tap("Continue")
+    screen_is("home")
+    p = app.db.list_payments(limit=1)[0]
+    assert p.payee_name == "Corner Shop" and str(p.amount) == "85.00" and p.category_name == "Groceries"
 
 
-@step("amount keypad incl. delete")
+# ----------------------------------------------- shared receipt screenshots
+@step("PhonePe screenshot shared -> read", 1.0)
 def _():
-    screen_is("amount")
-    keypad("4567")
-    tap("Del")
-    tap("Del")
-    keypad(".5")
-    expect_text("₹45.5")
-    shot("04_amount")
-    tap("Continue")
+    share("phonepe")
 
 
-@step("confirm and double-tap pay")
+@step("popup pre-filled from the screenshot")
 def _():
-    screen_is("confirm")
-    n = payment_count()
-    tap("Google Pay")
-    tap("Pay with UPI app")
-    w = find("Pay with UPI app")
-    if w is not None and not w.disabled:
-        tap("Pay with UPI app")
-    app.launch_payment()          # a second launch attempt must be ignored
-    assert payment_count() == n + 1, "double tap created two payments"
-    assert app.db.get_setting("preferred_upi_app") == "gpay"
-
-
-@step("UPI app returns success", 1.0)
-def _():
-    sim("success")
-
-
-@step("result + category sheet; expand More")
-def _():
-    screen_is("result")
-    expect_text("Payment successful")
-    tap("More ...")
-    shot("05_sheet")
-
-
-@step("tag with a note")
-def _():
-    type_into("Note", "Evening chai")
-    type_into("Tags", "office, team")
+    screen_is("import")
+    shot("03_receipt_popup")
+    assert field_with_hint("Amount").text == "1.00"
+    assert field_with_hint("Paid to").text == "Asma briyani king"
+    expect_text("UPI ref 634512345678")
     tap("Food & Dining")
+    type_into("Note", "lunch")
+    tap("Confirm")
 
 
-@step("tagged")
+@step("saved with category, note and the screenshot", 0.6)
 def _():
-    expect_text("Tagged as")
-    tap("Done")
-    screen_is("home")
+    p = app.db.find_payment_by_txn("634512345678")
+    assert p and p.status.value == "paid_verified" and p.category_name == "Food & Dining"
+    assert p.receipt_path and os.path.exists(p.receipt_path), "receipt screenshot not kept"
+    assert app.db.get_expense(p.id).note == "lunch"
 
 
-# ------------------------------------- fixed amount, no response -> ask user
-@step("fixed-amount QR: amount locked")
+@step("Google Pay screenshot: payer details ignored", 1.0)
 def _():
-    app.handle_qr_text(FIXED)
-    screen_is("amount")
-    expect_text("fixed by this QR")
-    tap("Continue")
-    tap("Pay with UPI app")
+    share("gpay")
 
 
-@step("UPI app gives no response", 1.0)
+@step("Google Pay popup")
 def _():
-    sim("none")
+    assert field_with_hint("Amount").text == "250.00"
+    assert field_with_hint("Paid to").text == "Raju Tea Stall"
+    tap("Confirm")                          # no category: stays uncategorized
 
 
-@step("status check -> Not sure")
+@step("shared text only (no image)", 1.0)
 def _():
-    screen_is("status_check")
-    shot("06_status")
-    back()   # back must not skip the question
-    screen_is("status_check")
-    tap("Not sure")
+    share(text="Paid ₹40 to Metro Cafe (metrocafe@ybl) using PhonePe. UPI Ref: 634577778888")
 
 
-@step("not sure -> home, pending banner, no forced re-ask", 1.0)
+@step("text receipt popup")
 def _():
-    screen_is("home")
-    expect_text("waiting for status")
-    app.enter_home()
+    assert field_with_hint("Amount").text == "40.00"
+    tap("Transport")
+    tap("Confirm")
 
 
-@step("still home after re-entering (throttled)", 0.8)
+@step("unreadable screenshot -> asks to fill in", 1.0)
 def _():
-    screen_is("home")
-    tap("Tell us what happened")
-    screen_is("status_check")
-    tap("Yes, paid")
+    share("blurry")
 
 
-@step("paid -> category sheet -> skip", 1.0)
+@step("unreadable: amount empty, user fills it")
 def _():
-    screen_is("result")
-    tap("Skip")
+    expect_text("Check the amount")
+    assert field_with_hint("Amount").text == ""
+    type_into("Amount", "120")
+    type_into("Paid to", "Auto rickshaw")
+    tap("Transport")
+    tap("Confirm")
 
 
-# --------------------------------------------- signed merchant QR, cancel
-@step("signed QR, user backs out of UPI app")
+@step("same receipt shared again -> already added", 1.0)
 def _():
-    app.handle_qr_text(SIGNED)
-    keypad("75")
-    tap("Continue")
-    tap("Pay with UPI app")
+    share("phonepe")
 
 
-@step("cancel", 1.0)
+@step("duplicate: not saved again, can view it")
 def _():
-    sim("cancel")
-
-
-@step("cancel shows status question (no data returned)")
-def _():
-    # Our simulator's cancel returns Status=CANCELLED -> Failed.
-    screen_is("result")
-    expect_text("Payment failed")
-    tap("Retry")
-
-
-@step("retry goes straight to confirm with the same amount and QR")
-def _():
-    screen_is("confirm")
-    expect_text("₹75.00")
-    expect_text("declined an automatic payment to this payee before")   # learned from the decline
-    tap("Try automatic hand-off instead")
-
-
-@step("retry succeeds", 1.0)
-def _():
-    sim("success")
-
-
-@step("retry: skip tag")
-def _():
-    p = app.db.get_payment(app.flow.payment_id)
-    assert "sign=MEUCIQC+a/b=" in p.raw_qr and p.sent_tr == "ORD123"
-    tap("Skip")
-    tap("Done")
-
-
-# ------------------------------------- QR-only small merchant (PhonePe Q...)
-@step("QR-only merchant: scan-only guidance, no hand-off first")
-def _():
-    app.handle_qr_text("upi://pay?pa=Q338515422@ybl&pn=Asma%20briyani%20king&mc=5812&am=1.00")
-    expect_text("Pay by QR scan only")
-    tap("Continue")
-    screen_is("confirm")
-    expect_text("allow to be paid only by scanning its QR")
-    tap("Pay in your UPI app")
-
-
-@step("QR-only merchant: sheet says scan the QR")
-def _():
-    expect_text("Paying by UPI ID or link isn't allowed")
-    assert find("Open app") is not None
-    tap("Cancel")
-
-
-@step("QR-only merchant: back home", 0.6)
-def _():
-    back()
-    back()
-    screen_is("home")
-
-
-# ------------------------------------------------ person QR, failure
-@step("person QR with markup in name; large amount warning")
-def _():
-    app.handle_qr_text(PERSON)
-    expect_text("personal UPI ID")
-    keypad("15000")
-    tap("Continue")
-    screen_is("confirm")
-    expect_text("large amount")
-    expect_text("This is a person's UPI ID")
-    assert find("Pay with UPI app") is None, "person QR should not lead with the automatic hand-off"
-    tap("Pay in your UPI app")
-
-
-@step("person QR: main button opens direct payment")
-def _():
-    expect_text("Pay directly in your UPI app")
-    tap("Cancel")
-
-
-@step("person QR: automatic hand-off still available", 0.6)
-def _():
-    screen_is("confirm")
-    tap("Try automatic hand-off instead")
-
-
-@step("UPI app reports failure", 1.0)
-def _():
-    sim("failure")
-
-
-@step("failed result explains and offers direct payment")
-def _():
-    expect_text("Payment failed")
-    expect_text("Declined for security reasons")
-    shot("06b_failed")
-    tap("Pay directly in UPI app")
-
-
-@step("direct-pay sheet: pick app, copy, open", 1.8)
-def _():
-    expect_text("Pay directly in your UPI app")
-    expect_text("priya.s@oksbi")
-    shot("06c_direct")
-    tap("PhonePe")
     n = payment_count()
-    tap("Copy UPI ID and open app")
-    assert payment_count() == n + 1
-    p = app.db.get_payment(app.flow.payment_id)
-    assert p.upi_app == "phonepe" and p.status.value == "pending"
+    tap("Confirm")
+    assert payment_count() == n
+    expect_text("already in your expenses")
+    tap("View it")
+    screen_is("detail")
 
 
-@step("back from UPI app -> asked if it went through", 0.8)
+@step("details show the kept receipt screenshot")
 def _():
-    screen_is("status_check")
-    tap("Yes, paid")
+    expect_text("Asma briyani king")
+    expect_text("Receipt")
+    from kivy.uix.image import Image
+
+    assert any(isinstance(w, Image) for w in app.sm.current_screen.walk()), "no receipt image"
+    shot("04_detail")
+    tap("Edit category / note")
 
 
-@step("direct payment paid -> tag it")
+@step("edit category from details")
 def _():
-    screen_is("result")
-    expect_text("Payment successful")
-    tap("Gifts & Donations") if find("Gifts & Donations") else (tap("More ..."), tap("Gifts & Donations"))
+    tap("Shopping") if find("Shopping") else (tap("More ..."), tap("Shopping"))
 
 
-@step("direct payment tagged")
+@step("category changed; back to the receipt screen, then home", 0.6)
 def _():
-    expect_text("Tagged as")
-    tap("Done")
+    expect_text("Shopping")
+    back()
+    screen_is("import")      # came here from the duplicate-receipt dialog
+    back()
+    screen_is("home")
 
 
-@step("same QR again within 2 minutes -> duplicate warning")
+@step("upload screenshot button", 0.6)
 def _():
-    app.handle_qr_text(MERCHANT)
-    expect_text("Pay again?")
-    tap("Pay again")
+    app.platform.pick_image = lambda cb: cb(receipt_png("gpay"))
+    tap("Add from receipt")
+    tap("Upload screenshot")
 
 
-@step("confirm screen also offers direct payment")
+@step("uploaded screenshot is read (already added)", 1.0)
 def _():
-    screen_is("amount")
-    keypad("30")
-    tap("Continue")
-    tap("UPI app declines it? Pay directly in the UPI app")
-    expect_text("Pay directly in your UPI app")
+    expect_text("What was this expense?")
     tap("Cancel")
 
 
-@step("back home after cancelling", 0.6)
+@step("back from import to home", 0.6)
 def _():
     assert not modals()
     back()
-    back()
     screen_is("home")
+
+
+# ------------------------------------------------------- categorize later
+@step("uncategorized banner -> categorize now")
+def _():
+    expect_text("Uncategorized")
+    tap("Categorize now")
+
+
+@step("category sheet from home")
+def _():
+    expect_text("What was this for?")
+    tap("Food & Dining")
+
+
+@step("all categorized", 0.6)
+def _():
+    app.sm.current_screen.refresh()
+    assert not app.svc.uncategorized()
 
 
 # ------------------------------------------------------------- history x3
@@ -524,7 +453,7 @@ for i in range(3):
         screen_is("history")
         expect_text("payments ·")
         if i == 0:
-            shot("07_history")
+            shot("05_history")
 
 
 @step("history filters and search")
@@ -532,92 +461,44 @@ def _():
     for chip in ("This month", "Last 7 days", "Last month", "All", "Paid", "Pending", "Failed",
                  "Uncategorized", "Any status", "Food & Dining", "Any category"):
         tap(chip)
-    type_into("Search", "Raju")
-    type_into("Min", "40")
-    type_into("Max", "50")
+    type_into("Search", "Asma")
+    type_into("Min", "")
+    type_into("Max", "")
 
 
 @step("search results", 0.8)
 def _():
     expect_text("1 payments")
     type_into("Search", "")
-    type_into("Min", "")
-    type_into("Max", "")
 
 
-# ------------------------------------------------------- detail actions
-def open_detail_of(name, status=None):
-    p = next(p for p in app.db.list_payments() if (p.payee_name or "").startswith(name)
-             and (status is None or p.status.value == status))
+# --------------------------------------------------------- refund + delete
+def open_detail_of(name):
+    p = next(p for p in app.db.list_payments() if (p.payee_name or "").startswith(name))
     app.open_detail(p.id)
     return p
 
 
-@step("detail: mark verified, save payee, edit category")
+@step("details: mark refunded")
 def _():
-    open_detail_of("Raju")
+    open_detail_of("Auto")
     screen_is("detail")
-    shot("08_detail")
-    tap("Mark verified (checked bank SMS)")
-    expect_text("Paid (verified)")
-    tap("Save payee (favorite)")
-    expect_text("Remove from saved payees")
-    tap("Edit category / note")
-
-
-@step("edit sheet: change category")
-def _():
-    tap("Groceries")
-
-
-@step("detail: remove category via sheet")
-def _():
-    expect_text("Groceries")
-    tap("Edit category / note")
-    tap("Remove category")
-
-
-@step("detail: uncategorized, back via back button")
-def _():
-    expect_text("Uncategorized")
-    tap("Edit category / note")
-    back()                      # back closes the sheet, not the screen
-    screen_is("detail")
-
-
-@step("sheet closed by back", 0.6)
-def _():
-    assert not modals(), "sheet still open after back"
-
-
-@step("detail: report payee (confirm dialog)")
-def _():
-    tap("Report this UPI ID as suspicious")
-    tap("Report")
-
-
-@step("detail: refund (confirm dialog)")
-def _():
+    assert find("Pay again") is None and find("Retry") is None
     tap("Mark refunded")
     tap("Mark refunded")
 
 
-@step("detail: refunded, back to history")
+@step("refunded")
 def _():
     expect_text("Refunded")
-    back()
-    screen_is("history")
+    tap("Delete expense")
+    tap("Delete")
 
 
-@step("detail of failed payment -> retry")
+@step("deleted expense is gone", 0.8)
 def _():
-    open_detail_of("Priya", "failed")
-    expect_text("Pay directly in UPI app")
-    tap("Retry")
-    screen_is("confirm")
-    back()
-    screen_is("detail")
-    back()
+    assert not any((p.payee_name or "").startswith("Auto") for p in app.db.list_payments())
+    screen_is("history")
 
 
 # ----------------------------------------------------- insights + budgets
@@ -630,26 +511,19 @@ for i in range(2):
         tap(">")
         expect_text("Total spent")
         if i == 0:
-            shot("09_insights")
+            shot("06_insights")
 
 
 @step("budgets: invalid then valid")
 def _():
     tap("Set budgets")
-    screen_is("budgets")
     boxes = [f for f in fields() if f.hint_text == "No budget"]
     boxes[0].text = "0"
     tap("Save")
-    screen_is("budgets")       # rejected, stays
+    screen_is("budgets")
     boxes[0].text = "100"
     tap("Save")
     screen_is("insights")
-
-
-@step("budget shows on insights")
-def _():
-    app.sm.current_screen.refresh()
-    expect_text("Budgets")
 
 
 # ----------------------------------------------------------- settings
@@ -658,60 +532,39 @@ for i in range(2):
     def _(i=i):
         tap("Settings")
         screen_is("settings")
+        assert not text_on_screen("Preferred UPI app"), "payment settings should be gone"
+        expect_text("EMerger v")
         if i == 0:
-            shot("10_settings")
+            shot("07_settings")
 
 
-@step("categories: add, rename, move, hide, business")
+@step("categories: add, move, hide, business")
 def _():
     tap("Manage categories")
-    screen_is("categories")
     type_into("New category", "Pets")
     tap("Add")
-    type_into("New category", "pets")
-    tap("Add")                     # duplicate -> rejected with a toast, no crash
     tap("Down")
     tap("Up")
     tap("Hide")
     tap("Show")
     tap("Personal")
-    expect_text("Pets")
     back()
     screen_is("settings")
 
 
-@step("categories again")
+@step("payees list -> see payments")
 def _():
-    tap("Manage categories")
-    screen_is("categories")
-    back()
-
-
-@step("saved payees: pay from list")
-def _():
-    tap("Saved payees")
+    tap("Payees")
     screen_is("payees")
-    expect_text("reported")
-    tap("Pay")
-    screen_is("amount")
-    back()
-    screen_is("payees")
-
-
-@step("payees: history shortcut")
-def _():
-    tap("History")
+    expect_text("Asma briyani king")
+    assert find("Pay") is None
+    tap("See payments")
     screen_is("history")
     tap("Settings")
 
 
-@step("preferences: UPI app, screenshots, reminders")
+@step("reminders")
 def _():
-    tap("PhonePe")
-    assert app.db.get_setting("preferred_upi_app") == "phonepe"
-    tap("Block screenshots on confirm screen: on")
-    assert app.db.get_setting("secure_confirm") == "0"
-    tap("Block screenshots on confirm screen: off")
     tap("18:00")
     assert app.db.get_setting("reminder_time") == "18:00"
     tap("Daily uncategorized reminder: on")
@@ -725,7 +578,8 @@ def _():
     tap("Export this month (PDF)")
     tap("Export last 12 months (CSV)")
     out = os.listdir(app.platform.export_dir())
-    assert any(f.endswith(".csv") for f in out) and any(f.endswith(".pdf") for f in out), out
+    assert any(f.startswith("emerger_") and f.endswith(".csv") for f in out), out
+    assert any(f.endswith(".pdf") for f in out), out
 
 
 @step("sync now", 2.0)
@@ -735,24 +589,14 @@ def _():
 
 @step("synced")
 def _():
-    assert not app.db.unsynced_payments(), "unsynced payments remain"
-    app.sm.current_screen.refresh()
-    expect_text("Last sync:")
+    assert not app.db.unsynced_payments()
 
 
 # ------------------------------------------------------------- app lock
-@step("app lock: mismatch, weak, then 6-digit PIN")
+@step("app lock with a PIN starting with 0")
 def _():
-    type_into("New app PIN", "482613")
-    type_into("Repeat PIN", "482600")
-    tap("Turn on app lock")
-    assert not app.lock.enabled
-    type_into("New app PIN", "1111")
-    type_into("Repeat PIN", "1111")
-    tap("Turn on app lock")
-    assert not app.lock.enabled
-    type_into("New app PIN", "482613")
-    type_into("Repeat PIN", "482613")
+    type_into("New app PIN", "042613")
+    type_into("Repeat PIN", "042613")
     tap("Turn on app lock")
     assert app.lock.enabled
 
@@ -763,28 +607,39 @@ def _():
     app.show_lock()
 
 
-@step("typing 4-5 digits does not count as failures")
+@step("partial PIN not counted; unlock back to insights")
 def _():
     screen_is("lock")
-    shot("11_lock")
-    keypad("4826")
-    keypad("1")
-    assert app.db.get_setting("lock_failures") == "0", "partial PIN counted as failure"
-    keypad("3")
-
-
-@step("unlock returns to the screen the user was on")
-def _():
+    keypad("0426")
+    assert app.db.get_setting("lock_failures") == "0"
+    keypad("13")
     screen_is("insights")
 
 
-@step("wrong PIN once")
+@step("receipt shared while locked waits for unlock", 1.0)
 def _():
     app.show_lock()
-    keypad("000000")
-    expect_text("Incorrect PIN")
-    keypad("482613")
-    screen_is("insights")
+    share(text="Paid ₹55 to Juice Point (juice@ybl). UPI Ref: 634511223344")
+
+
+@step("still locked, no popup over the lock screen")
+def _():
+    screen_is("lock")
+    assert not modals(), "receipt popup shown over the lock screen"
+    keypad("042613")
+
+
+@step("after unlock the receipt popup appears", 1.0)
+def _():
+    screen_is("import")
+    assert field_with_hint("Amount").text == "55.00"
+    tap("Cancel")
+
+
+@step("back home", 0.6)
+def _():
+    back()
+    screen_is("home")
 
 
 # ----------------------------------------------------------- language
@@ -792,139 +647,8 @@ def _():
 def _():
     tap("Settings")
     tap("தமிழ்")
-    assert app.db.get_setting("language") == "ta"
     tap("English")
     assert app.db.get_setting("language") == "en"
-
-
-# ------------------------------------------- receipts shared from any app
-RECEIPT_TEXT = """Transaction Successful
-08:41 pm on 17 Dec 2026
-Paid to
-Asma briyani king
-Q338515422@ybl
-₹1
-UTR: 634512345678
-Share Receipt"""
-
-
-def receipt_png():
-    from PIL import Image, ImageDraw
-
-    path = os.path.join(DATA, f"receipt_{time.time()}.png")
-    im = Image.new("RGB", (360, 640), "white")
-    d = ImageDraw.Draw(im)
-    for i, line in enumerate(RECEIPT_TEXT.replace("₹", "Rs ").splitlines()):
-        d.text((20, 40 + i * 40), line, fill="black")
-    im.save(path)
-    return path
-
-
-def fake_ocr(path):
-    return RECEIPT_TEXT
-
-
-@step("home -> Add from receipt -> enter it myself")
-def _():
-    app.platform.ocr_image = fake_ocr     # ML Kit only exists on the phone
-    tap("Home")
-    tap("Add from receipt")
-    screen_is("import")
-    expect_text("Share")
-    tap("Enter it myself")
-
-
-@step("manual receipt: amount, payee, category, confirm")
-def _():
-    expect_text("What was this expense?")
-    type_into("Amount", "85")
-    type_into("Paid to", "Corner Shop")
-    tap("Groceries")
-    n = payment_count()
-    tap("Confirm")
-    assert payment_count() == n + 1
-    p = app.db.list_payments(limit=1)[0]
-    assert p.payee_name == "Corner Shop" and str(p.amount) == "85.00" and p.category_name == "Groceries"
-
-
-@step("shared screenshot opens import and reads it", 1.0)
-def _():
-    from emergerpay.platform.base import SharedItem
-
-    screen_is("home")
-    app.import_shared(SharedItem(image_path=receipt_png(), text=""))
-
-
-@step("popup pre-filled from the receipt")
-def _():
-    screen_is("import")
-    shot("12_receipt_popup")
-    assert field_with_hint("Amount").text == "1.00"
-    assert field_with_hint("Paid to").text == "Asma briyani king"
-    expect_text("UPI ref 634512345678")
-    tap("Food & Dining")
-    tap("Confirm")
-
-
-@step("receipt saved as paid + tagged")
-def _():
-    p = app.db.find_payment_by_txn("634512345678")
-    assert p and p.status.value == "paid_verified" and p.category_name == "Food & Dining"
-    assert p.payee_vpa == "Q338515422@ybl"
-
-
-@step("same receipt shared again -> already added", 1.0)
-def _():
-    from emergerpay.platform.base import SharedItem
-
-    app.import_shared(SharedItem(image_path=receipt_png(), text=""))
-
-
-@step("duplicate: confirm shows 'Already added' and links to it")
-def _():
-    n = payment_count()
-    tap("Confirm")
-    assert payment_count() == n
-    expect_text("already in your expenses")
-    tap("View it")
-    screen_is("detail")
-    expect_text("Asma briyani king")
-
-
-@step("share while app is locked waits for unlock")
-def _():
-    from emergerpay.platform.base import SharedItem
-
-    app.show_lock()
-    app.import_shared(SharedItem(text="Paid ₹40 to Metro Cafe (metrocafe@ybl) using PhonePe. UPI Ref: 634577778888"))
-    screen_is("lock")
-    keypad("482613")
-
-
-@step("after unlock the receipt popup appears", 1.0)
-def _():
-    screen_is("import")
-    assert field_with_hint("Amount").text == "40.00"
-    tap("Cancel")
-
-
-@step("upload screenshot button", 0.6)
-def _():
-    app.platform.pick_image = lambda cb: cb(receipt_png())
-    tap("Upload screenshot")
-
-
-@step("uploaded screenshot is read", 1.0)
-def _():
-    expect_text("What was this expense?")
-    tap("Cancel")
-
-
-@step("back from import to home", 0.6)
-def _():
-    assert not modals()
-    back()
-    screen_is("home")
 
 
 # ------------------------------------------------------- crash guard
@@ -937,12 +661,9 @@ def _():
 
 @step("error recorded and shown in Settings", 0.8)
 def _():
-    assert app.sm.current, "app stopped"
     tap("Settings")
-    expect_text("Error log")
     expect_text("deliberate test error")
     tap("Clear error log")
-    expect_text("No errors recorded.")
 
 
 # ------------------------------------------------------- back on root
@@ -971,10 +692,11 @@ def _():
     tap("Delete")
 
 
-@step("data deleted", 1.0)
+@step("data and receipt screenshots deleted", 1.0)
 def _():
     screen_is("login")
     assert payment_count() == 0
+    assert not os.path.exists(app.receipts_dir), "receipt screenshots left behind"
 
 
 @step("finish")

@@ -18,7 +18,7 @@ from typing import Iterator
 from .categories import DEFAULT_CATEGORIES
 from .models import Budget, Category, Expense, Payee, Payment, PaymentStatus, User
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS payment (
     raw_qr_hash TEXT DEFAULT '',
     synced INTEGER DEFAULT 0,
     raw_qr TEXT DEFAULT '',
-    sent_tr TEXT DEFAULT ''
+    sent_tr TEXT DEFAULT '',
+    receipt_path TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_payment_status ON payment(status);
 CREATE INDEX IF NOT EXISTS ix_payment_initiated ON payment(initiated_at);
@@ -136,7 +137,8 @@ class Storage:
             c.executescript(SCHEMA)
             # v1 -> v2: original QR + the tr actually sent to the UPI app.
             cols = {r[1] for r in c.execute("PRAGMA table_info(payment)")}
-            for col in ("raw_qr", "sent_tr"):
+            # v2 -> v3: receipt screenshot kept with the expense.
+            for col in ("raw_qr", "sent_tr", "receipt_path"):
                 if col not in cols:
                     c.execute(f"ALTER TABLE payment ADD COLUMN {col} TEXT DEFAULT ''")
             c.execute("INSERT INTO meta VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -335,7 +337,7 @@ class Storage:
             upi_app=r["upi_app"], response_code=r["response_code"], failure_reason=r["failure_reason"],
             initiated_at=_dt(r["initiated_at"]), resolved_at=_dt(r["resolved_at"]),
             raw_qr_hash=r["raw_qr_hash"], synced=bool(r["synced"]), raw_qr=r["raw_qr"] or "",
-            sent_tr=r["sent_tr"] or "",
+            sent_tr=r["sent_tr"] or "", receipt_path=r["receipt_path"] or "",
             payee_vpa=r["payee_vpa"], payee_name=r["payee_name"],
             category_id=r["category_id"], category_name=r["category_name"] or "",
         )
@@ -360,6 +362,15 @@ class Storage:
                  _iso(p.resolved_at), p.note, p.id),
             )
         return self.get_payment(p.id)  # type: ignore[arg-type,return-value]
+
+    def set_receipt_path(self, payment_id: int, path: str) -> None:
+        with self.tx() as c:
+            c.execute("UPDATE payment SET receipt_path=? WHERE id=?", (path, payment_id))
+
+    def delete_payment(self, payment_id: int) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM expense WHERE payment_id=?", (payment_id,))
+            c.execute("DELETE FROM payment WHERE id=?", (payment_id,))
 
     def get_payment(self, payment_id: int) -> Payment | None:
         rows = self._q(self._PAYMENT_SELECT + " WHERE p.id=?", (payment_id,))

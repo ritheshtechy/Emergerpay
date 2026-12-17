@@ -1,7 +1,7 @@
 """Read a UPI payment receipt (screenshot text or shared text).
 
 Users pay in any UPI app (Google Pay, PhonePe, Paytm, BHIM, bank apps),
-tap Share on the success screen and pick EMerger Pay. The screenshot is
+tap Share on the success screen and pick EMerger. The screenshot is
 read on the phone (OCR) and this module pulls out what we need. Every
 field is a best guess: the confirm popup shows them editable.
 """

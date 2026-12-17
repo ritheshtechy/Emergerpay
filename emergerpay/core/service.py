@@ -61,6 +61,25 @@ class CategorySuggestion:
     reason: str = ""
 
 
+def save_receipt_image(src: str, receipts_dir, name: str) -> str:
+    """Keep a compressed copy of the receipt screenshot; returns its path ("" on failure)."""
+    from pathlib import Path
+
+    try:
+        from PIL import Image, ImageOps
+
+        out_dir = Path(receipts_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / f"{name}.jpg"
+        with Image.open(src) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((1080, 2400))
+            im.save(out, "JPEG", quality=85, optimize=True)
+        return str(out)
+    except Exception:
+        return ""
+
+
 class DuplicateReceipt(ValueError):
     """This receipt (same UPI reference) was already added."""
 
@@ -207,7 +226,8 @@ class PaymentService:
     # --------------------------------------------- receipts from any UPI app
     def record_receipt(self, amount, payee_name: str = "", payee_vpa: str = "", upi_ref: str = "",
                        when: datetime | None = None, category_id: int | None = None, note: str = "",
-                       tags: list[str] | None = None, app: str = "", status: str = "success") -> Payment:
+                       tags: list[str] | None = None, app: str = "", status: str = "success",
+                       receipt_image: str | None = None, receipts_dir=None) -> Payment:
         """Add a payment made in another UPI app, from its shared receipt.
 
         * Same UPI reference already saved -> DuplicateReceipt.
@@ -249,7 +269,23 @@ class PaymentService:
             p = self.db.update_payment(p)
         if category_id is not None or note or tags:
             self.categorize(p.id, category_id, note=note, tags=tags)  # type: ignore[arg-type]
+        if receipt_image and receipts_dir:
+            saved = save_receipt_image(receipt_image, receipts_dir, p.tr_ref)
+            if saved:
+                self.db.set_receipt_path(p.id, saved)  # type: ignore[arg-type]
         return self._get(p.id)  # type: ignore[arg-type]
+
+    def delete_expense(self, payment_id: int) -> None:
+        """Remove an expense added by mistake, with its receipt screenshot."""
+        import os
+
+        p = self._get(payment_id)
+        if p.receipt_path:
+            try:
+                os.remove(p.receipt_path)
+            except OSError:
+                pass
+        self.db.delete_payment(payment_id)
 
     def _match_open_payment(self, amount: Decimal, name: str, vpa: str,
                             when: datetime | None) -> Payment | None:

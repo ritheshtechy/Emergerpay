@@ -115,19 +115,6 @@ def test_next_alarms_are_in_the_future(svc, db, clock):
     assert pending.when > clock.t
 
 
-def test_decode_gray_frame_roundtrip():
-    import qrcode
-    import pytest
-    from emergerpay.core.qr_decode import DecoderUnavailable, decode_gray
-
-    img = qrcode.make("upi://pay?pa=x.y@okaxis&pn=X").get_image().convert("L").resize((480, 480))
-    nv21 = img.tobytes() + bytes(480 * 240)  # Y plane followed by the UV plane
-    try:
-        assert decode_gray(nv21, 480, 480) == ["upi://pay?pa=x.y@okaxis&pn=X"]
-    except DecoderUnavailable:
-        pytest.skip("no QR decoder library installed here")
-
-
 def test_keypad_keeps_leading_zero_for_pins_only():
     from emergerpay.ui.keys import keypad_append
 
