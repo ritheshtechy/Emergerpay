@@ -299,5 +299,4 @@ class ReceiptSheet(BottomSheet):
         a.after_categorized(p.id, p.category_id, quiet=True)
         cat = f" as {p.category_name}" if p.category_name else ""
         toast(f"Added {format_inr(p.amount)} to {p.payee_name or p.payee_vpa}{cat}")
-        a.sync_soon()
         Clock.schedule_once(lambda dt: a.go("home", root=True), 0.1)

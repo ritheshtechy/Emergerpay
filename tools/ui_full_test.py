@@ -1,6 +1,6 @@
 """End-to-end UI test: drives the real app by tapping its buttons, on every screen.
 
-Runs a local backend, then walks through login, adding expenses from shared
+Walks through adding expenses from shared
 receipts (screenshot, text, upload, manual, duplicate, while locked), every
 screen (each at least twice), the category sheet, expense details with the
 kept receipt, app lock, back button, exports, sync and data deletion.
@@ -13,10 +13,8 @@ so one bug doesn't hide the next. Exit code is the number of failures.
 from __future__ import annotations
 
 import os
-import socket
 import sys
 import tempfile
-import threading
 import time
 import traceback
 
@@ -28,21 +26,6 @@ os.environ["KIVY_NO_ARGS"] = "1"
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
 if SHOTS:
     os.makedirs(SHOTS, exist_ok=True)
-
-# ------------------------------------------------------------- local backend
-import uvicorn  # noqa: E402
-
-from emergerpay.server.app import create_app  # noqa: E402
-
-_sock = socket.socket()
-_sock.bind(("127.0.0.1", 0))
-PORT = _sock.getsockname()[1]
-_sock.close()
-_srv = uvicorn.Server(uvicorn.Config(create_app(os.path.join(DATA, "srv.db"), dev_otp=True, env="development"),
-                                     host="127.0.0.1", port=PORT, log_level="error"))
-threading.Thread(target=_srv.run, daemon=True).start()
-while not _srv.started:
-    time.sleep(0.02)
 
 from kivy.config import Config  # noqa: E402
 
@@ -243,48 +226,17 @@ def share(kind=None, text=""):
     app.import_shared(SharedItem(image_path=receipt_png(kind) if kind else None, text=text))
 
 
-# ------------------------------------------------------------------- login
-step("login screen shown")(lambda: (screen_is("login"), shot("01_login")))
-
-
-@step("server unreachable -> clear error, button usable again", 2.5)
-def _():
-    tap("Server settings")
-    type_into("Server address", "http://127.0.0.1:9")
-    type_into("Mobile number", "9876543210")
-    tap("Send OTP")
-
-
-@step("offline error text")
-def _():
-    expect_text("Can't reach the server")
-    assert not find("Send OTP").disabled
-
-
-@step("send OTP to real server", 1.5)
-def _():
-    type_into("Server address", f"http://127.0.0.1:{PORT}")
-    type_into("Your name", "Asha")
-    tap("Send OTP")
-
-
-@step("verify OTP", 1.5)
-def _():
-    expect_text("Enter the OTP")
-    tap("Verify")
-
-
-@step("logged in -> home is about receipts, no Scan & Pay", 1.0)
+# -------------------------------------------------------------------- start
+@step("opens straight to home: no login, no Scan & Pay", 0.5)
 def _():
     screen_is("home")
-    expect_text("Hi Asha")
+    assert not app.sm.has_screen("login"), "login screen should be gone"
     expect_text("Track every UPI payment")
-    assert find("Scan & Pay") is None, "Scan & Pay should be gone"
-    assert app.sm.has_screen("scan") is False
+    assert find("Scan & Pay") is None
+    assert not text_on_screen("OTP")
     shot("02_home")
 
 
-# ------------------------------------------------- add from receipt (manual)
 @step("Add from receipt -> Enter it myself")
 def _():
     app.platform.read_text = fake_read_text
@@ -611,13 +563,6 @@ def _():
     assert app.db.get_setting("secure_screen") == "1"
 
 
-@step("backup server must be https")
-def _():
-    type_into("Server address", "http://evil.example.com")
-    tap("Save server address")
-    assert app.api.base_url != "http://evil.example.com", "insecure server address accepted"
-
-
 @step("reminders")
 def _():
     tap("18:00")
@@ -635,16 +580,6 @@ def _():
     out = os.listdir(app.platform.export_dir())
     assert any(f.startswith("emerger_") and f.endswith(".csv") for f in out), out
     assert any(f.endswith(".pdf") for f in out), out
-
-
-@step("sync now", 2.0)
-def _():
-    tap("Sync now")
-
-
-@step("synced")
-def _():
-    assert not app.db.unsynced_payments()
 
 
 # ------------------------------------------------------------- app lock
@@ -731,13 +666,11 @@ def _():
 
 
 # ------------------------------------------------------ logout + delete
-@step("logout")
+@step("settings says data stays on the phone")
 def _():
     tap("Settings")
-    tap("Log out")
-    screen_is("login")
-    tap("Use without an account")
-    screen_is("home")
+    expect_text("Your data stays on this phone")
+    assert find("Log out") is None and find("Sync now") is None
 
 
 @step("delete my data")
@@ -750,7 +683,7 @@ def _():
 
 @step("data and receipt screenshots deleted", 1.0)
 def _():
-    screen_is("login")
+    screen_is("home")
     assert payment_count() == 0
     assert not os.path.exists(app.receipts_dir), "receipt screenshots left behind"
 
@@ -779,7 +712,6 @@ def run(dt):
 
 Clock.schedule_once(run, 1.5)
 app.run()
-_srv.should_exit = True
 print("\n".join(log))
 print(f"\n{len(log) - len(failures)} steps ok, {len(failures)} failures")
 for f in failures:

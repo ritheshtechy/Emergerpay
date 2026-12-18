@@ -14,7 +14,7 @@ Pay in any UPI app, share the receipt to EMerger, and see where every rupee goes
 
 Then use **History** (search and filters), **Insights** (monthly total, category breakdown, top payees, budgets with 80% and 100% alerts), **Payees**, and CSV/PDF **export**.
 
-EMerger never moves money and never asks for a UPI PIN or bank details.
+EMerger never moves money and never asks for a UPI PIN or bank details. It has **no account and no login**: everything stays on the phone, and EMerger itself makes no network connections. (Google's ML Kit text reader may send anonymous usage statistics.)
 
 ### Why it doesn't pay QR codes itself
 Earlier versions handed payments from a scanned QR to the user's UPI app. Under UPI rules, apps that aren't licensed UPI apps are refused for most payments: person-to-person ("limit exceeded" in Google Pay, "declined for security reasons" in PhonePe) and small QR-only merchants ("payment through a link is not allowed for this merchant"). So EMerger tracks payments made in any UPI app instead. Paying from inside EMerger would need a licence as a UPI app (a TPAP, with a PSP bank partner).
@@ -48,8 +48,8 @@ emergerpay/
                                 device unlock, gallery picker
     desktop.py                  desktop version for development (OCR via Tesseract if installed)
   ui/                           Kivy screens: home, add from receipt, history, details, insights,
-                                categories, budgets, payees, settings, lock, login
-  server/                       FastAPI backend: OTP login, backup/sync, data export and delete
+                                categories, budgets, payees, settings, lock
+  server/                       FastAPI backend (OTP login, backup/sync); not used by the app now
   assets/                       icon, splash, EMergerSans font (Roboto + Noto Sans Tamil)
 tests/                          pytest suite (core, receipts, server/sync, Android code via stand-ins)
 tools/ui_full_test.py           end-to-end UI test that taps through every screen and button
@@ -70,13 +70,13 @@ pip install -r requirements.txt
 python -m pytest
 ```
 
-**Full UI test.** It starts a local backend and taps through everything: login, adding receipts (screenshot, text, upload, manual, duplicate, while locked), the kept receipt in details, history filters, refund and delete, insights, budgets, categories, payees, reminders, exports, sync, app lock, language, error log, logout and deleting data.
+**Full UI test.** It taps through everything: adding receipts (screenshot, text, upload, manual, duplicate, while locked), the kept receipt in details, history filters, refund and delete, insights, budgets, categories, payees, reminders, exports, screen privacy, app lock, language, error log and deleting data.
 
 ```bash
 xvfb-run -a python tools/ui_full_test.py screenshots/
 ```
 
-**Backend (development).** `EMP_DEV_OTP=1` returns the OTP in the response, so you can test without an SMS gateway. Production mode (the default) refuses both settings; see SECURITY.md.
+**Backend (not used by the app now; development).** `EMP_DEV_OTP=1` returns the OTP in the response, so you can test without an SMS gateway. Production mode (the default) refuses both settings; see SECURITY.md.
 
 ```bash
 EMP_ENV=development EMP_DEV_OTP=1 uvicorn emergerpay.server.app:create_app --factory --port 8000
@@ -99,15 +99,13 @@ The APK lands in `bin/`. It is about 67 MB, mostly the offline text-recognition 
 - `android.build_tools_version = 34.0.0` is pinned, because buildozer otherwise picks a preview build-tools release.
 - With two architectures, python-for-android recreates its build venv over the old one and breaks pip (`cannot import name 'capture_logging'`). The fix is to add `shutil.rmtree('venv', ignore_errors=True)` before `python -m venv venv` in `.buildozer/android/platform/python-for-android/pythonforandroid/build.py`.
 - After removing a requirement, delete its files from `build/python-installs/emergerpay` and `build/libs_collections/emergerpay` under `.buildozer/android/platform/build-*`. python-for-android otherwise keeps bundling them.
-- If Gradle fails with HTTP 429 from Maven Central, run the build again.
-
-In the app, set the backup server under **Server settings** on the login screen, or under Settings → Backup server. Without a server, **Use without an account** works fully; only backup is off.
+- If Gradle fails with HTTP 429 from Maven Central, or at `:packageDebug` (an intermittent packaging error), run the build again.
 
 ## Known limits and next steps
 
 - **Not yet tested on many real phones.** How accurately ML Kit reads each UPI app's receipt layout, and whether each app's Share sends an image or text, still needs checking on devices. Every field can be corrected in the popup before confirming.
 - **One action per payment.** Sharing the receipt is manual. Automatic capture would come from payment notifications (needs Notification access) or bank SMS (needs Google Play's "SMS-based money management" approval).
-- **Backend not deployed yet:** follow the checklist in SECURITY.md (MSG91 for OTP texts, `render.yaml` or `Dockerfile`).
+- **No cloud backup** (no accounts): users keep copies with Export. The hardened backend in `emergerpay/server/` can bring back optional accounts later.
 - **Accessibility:** Kivy doesn't work properly with TalkBack.
 - **Tamil:** only the main labels are translated, and switching language needs an app restart.
 - **iOS:** not built.

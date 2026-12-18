@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,30 +16,23 @@ from kivy.uix.screenmanager import NoTransition, ScreenManager, SlideTransition
 from .. import APP_NAME
 from ..core.export import export_csv, export_pdf
 from ..core.insights import budget_alerts, month_bounds, month_key, shift_month
-from ..core.models import User
 from ..core.reminders import next_alarms
 from ..core.security import AppLock
 from ..core.service import PaymentService
 from ..core.status import NextStep
 from ..core.storage import Storage
-from ..core.sync import APIClient, APIError, OfflineError, sync_now
 from ..platform import get_platform
 from . import theme as T
 from .i18n import set_language
 from .screens import (
     BudgetsScreen, CategoriesScreen, DetailScreen, HistoryScreen, HomeScreen, InsightsScreen, LockScreen,
-    LoginScreen, PayeesScreen, ResultScreen, SettingsScreen, StatusCheckScreen,
+    PayeesScreen, ResultScreen, SettingsScreen, StatusCheckScreen,
 )
 from .receipt_import import ImportScreen
 from .widgets import toast
 
 log = logging.getLogger("emergerpay")
 
-from .. import config  # noqa: E402
-
-# Release builds: only config.API_URL. Development builds may override it.
-DEFAULT_API = config.API_URL or (os.environ.get("EMP_API_URL", "http://127.0.0.1:8000")
-                                 if config.ALLOW_SERVER_CHANGE else "")
 LOCK_AFTER_SECONDS = 60
 REASK_AFTER_SECONDS = 30 * 60   # after "Not sure", don't ask again on every app open
 FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
@@ -137,10 +129,6 @@ class EMergerPayApp(App):
         self._apply_font()
         self.svc = PaymentService(self.db)
         self.lock = AppLock(self.db)
-        user = self.db.get_user()
-        stored = self.db.get_setting("api_url") if config.ALLOW_SERVER_CHANGE else None
-        self.api = APIClient(stored or DEFAULT_API,
-                             token=user.server_token if user else "")
         self.flow = Flow()
         self.detail_id: int | None = None
         self.stack: list[str] = []
@@ -152,7 +140,7 @@ class EMergerPayApp(App):
 
         self.sm = ScreenManager(transition=SlideTransition(duration=0.18))
         for cls, name in (
-            (LoginScreen, "login"), (LockScreen, "lock"), (HomeScreen, "home"), (StatusCheckScreen, "status_check"),
+            (LockScreen, "lock"), (HomeScreen, "home"), (StatusCheckScreen, "status_check"),
             (ResultScreen, "result"), (HistoryScreen, "history"), (DetailScreen, "detail"),
             (InsightsScreen, "insights"), (CategoriesScreen, "categories"), (BudgetsScreen, "budgets"),
             (PayeesScreen, "payees"), (SettingsScreen, "settings"), (ImportScreen, "import"),
@@ -168,9 +156,7 @@ class EMergerPayApp(App):
         shared = self.platform.take_shared()
         if shared is not None:
             self._pending_share = shared
-        if self.db.get_user() is None and self.db.get_setting("offline_mode") != "1":
-            self.go("login", root=True)
-        elif self.lock.enabled:
+        if self.lock.enabled:
             self.show_lock()
         else:
             self.enter_home()
@@ -192,7 +178,7 @@ class EMergerPayApp(App):
         self.sm.current = name
 
     def go_back(self) -> bool:
-        if self.sm.current in ("home", "login", "lock"):
+        if self.sm.current in ("home", "lock"):
             return False
         if self.sm.current in ("status_check",):
             return True  # must answer
@@ -223,23 +209,9 @@ class EMergerPayApp(App):
         # Android apps, instead of letting Kivy kill it.
         return self.platform.move_to_background()
 
-    # ---------------------------------------------------------- login/lock
-    def logged_in(self, mobile: str, name: str, token: str) -> None:
-        user = self.db.get_user() or User(id=None, mobile=mobile)
-        user.mobile, user.server_token = mobile, token
-        user.name = name or user.name
-        self.db.save_user(user)
-        self.db.set_setting("offline_mode", None)
-        self.api.token = token
-        self.enter_home()
-        self.sync()
-
-    def continue_offline(self) -> None:
-        self.db.set_setting("offline_mode", "1")
-        self.enter_home()
-
+    # ---------------------------------------------------------------- lock
     def show_lock(self) -> None:
-        if self.sm.current not in ("lock", "login"):
+        if self.sm.current != "lock":
             self._before_lock = self.sm.current
         self.locked = True
         self.sm.transition = NoTransition()
@@ -269,8 +241,8 @@ class EMergerPayApp(App):
     # ------------------------------------------------ receipts from any app
     def import_shared(self, item) -> None:
         """A receipt shared from Google Pay, PhonePe, Paytm, the gallery..."""
-        if self.locked or self.sm.current == "login":
-            self._pending_share = item   # handled after unlock / login
+        if self.locked:
+            self._pending_share = item   # handled after unlock
             return
         if getattr(item, "error", "") and not item.image_path and not item.text:
             toast(item.error, duration=4)
@@ -306,7 +278,6 @@ class EMergerPayApp(App):
         import time
 
         res = self.svc.user_answer(payment_id, answer)
-        self.sync_soon()
         if res.next_step is NextStep.ASK_USER:
             self.db.set_setting("status_asked_at", str(time.time()))
             toast("Okay, we'll ask you again later.")
@@ -344,7 +315,6 @@ class EMergerPayApp(App):
         CategorySheet(payment_id, on_done=done).open()
 
     def after_categorized(self, payment_id: int, category_id: int | None, quiet: bool = False) -> None:
-        self.sync_soon()
         p = self.db.get_payment(payment_id)
         if p and p.initiated_at:
             for msg in budget_alerts(self.db, month_key(p.initiated_at), category_id):
@@ -424,24 +394,10 @@ class EMergerPayApp(App):
 
     def delete_expense(self, payment_id: int) -> None:
         self.svc.delete_expense(payment_id)
-        self.sync_soon()
         toast("Expense deleted")
         self.go_back() if self.stack else self.go("home", root=True)
 
     def delete_all_data(self) -> None:
-        user = self.db.get_user()
-        if user and user.server_token:
-            def failed(e):
-                if isinstance(e, APIError) and e.status == 401:
-                    self._wipe_local()   # session already gone on the server
-                elif isinstance(e, OfflineError):
-                    toast("You're offline. Connect to the internet to delete server data too.")
-                else:
-                    toast(str(e))
-
-            toast("Deleting your data...")
-            self.run_bg(self.api.delete_account, on_ok=lambda _: self._wipe_local(), on_err=failed)
-            return
         self._wipe_local()
 
     def _wipe_local(self) -> None:
@@ -450,99 +406,12 @@ class EMergerPayApp(App):
         self.db.wipe_all()
         shutil.rmtree(self.receipts_dir, ignore_errors=True)
         self.lock.disable()
-        self.api.token = ""
         self.flow = Flow()
         toast("All data deleted")
-        self.go("login", root=True)
-
-    def logout(self) -> None:
-        if self.api.token:
-            token_client = APIClient(self.api.base_url, token=self.api.token)
-            self.run_bg(token_client.logout, on_err=lambda e: None)
-        user = self.db.get_user()
-        if user:
-            user.server_token = ""
-            self.db.save_user(user)
-        self.api.token = ""
-        self.go("login", root=True)
+        self.go("home", root=True)
 
     # ------------------------------------------------------------ networking
-    def run_bg(self, fn, on_ok=None, on_err=None) -> None:
-        """Run a blocking call (network) off the UI thread; callbacks run on the UI thread.
-
-        Network calls on the UI thread froze the app for up to the 10 s timeout,
-        which Android reports as "app isn't responding".
-        """
-        def work():
-            try:
-                out = fn()
-            except Exception as e:  # noqa: BLE001 - shown to the user
-                if on_err:
-                    Clock.schedule_once(lambda dt, e=e: on_err(e), 0)
-                else:
-                    log.exception("background call failed")
-                return
-            if on_ok:
-                Clock.schedule_once(lambda dt: on_ok(out), 0)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    @property
-    def server_configured(self) -> bool:
-        return bool(self.api.base_url)
-
-    def set_api_url(self, url: str) -> str:
-        """Development builds only. Raises ValueError for a non-https or malformed address."""
-        from ..core.sync import check_server_url
-
-        if not config.ALLOW_SERVER_CHANGE:
-            raise ValueError("The server address can't be changed in this version of the app")
-        url = url.strip()
-        if url and "://" not in url:
-            url = "https://" + url
-        url = check_server_url(url) if url else ""
-        self.db.set_setting("api_url", url or None)
-        self.api.base_url = url or DEFAULT_API
-        return self.api.base_url
-
     # ----------------------------------------------------------------- sync
-    def sync_soon(self) -> None:
-        if not hasattr(self, "_sync_trigger"):
-            self._sync_trigger = Clock.create_trigger(self._sync_tick, 1.0)
-        self._sync_trigger()
-
-    def _sync_tick(self, dt) -> None:
-        self.sync()
-
-    def sync(self, manual: bool = False) -> None:
-        if not self.api.token:
-            if manual:
-                toast("Log in to back up your data")
-            return
-
-        # Run sync in a separate connection-safe call; Storage is thread-safe.
-        def work():
-            try:
-                out = sync_now(self.db, self.api)
-                self.db.set_setting("last_sync", datetime.now().strftime("%d %b %Y, %I:%M %p"))
-                msg = f"Synced · {out['pushed']} sent" + (f", {out['restored']} restored" if out["restored"] else "")
-            except OfflineError as e:
-                msg = str(e)
-            except APIError as e:
-                msg = str(e)
-            except Exception as e:  # pragma: no cover
-                log.exception("sync failed")
-                msg = f"Sync failed: {e}"
-            if manual:
-                Clock.schedule_once(lambda dt: (toast(msg), self._refresh_current()), 0)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _refresh_current(self):
-        scr = self.sm.get_screen(self.sm.current)
-        if hasattr(scr, "refresh") and self.sm.current in ("home", "settings", "history", "insights"):
-            scr.refresh()
-
     # ----------------------------------------------------------- lifecycle
     def on_pause(self):
         import time

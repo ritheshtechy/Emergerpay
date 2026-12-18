@@ -185,141 +185,6 @@ class NavBar(BoxLayout):
         self._l.points = [self.x, self.top, self.right, self.top]
 
 
-# =================================================================== login
-class LoginScreen(BaseScreen):
-    """FR-1: mobile number + OTP."""
-
-    title = "Login"
-    back = False
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.stage = "mobile"
-        self.mobile = field(_("Mobile number"), input_filter="int", max_len=10, input_type="tel")
-        self.otp = field("6-digit OTP", input_filter="int", max_len=6, input_type="number")
-        self.name_in = field("Your name (optional)", max_len=40)
-        self.server = field("Server address, e.g. https://api.example.com", input_type="url")
-        self.busy = False
-        self.show_server = False
-
-    def refresh(self):
-        b = self.body
-        b.clear_widgets()
-        b.add_widget(gap(dp(20)))
-        b.add_widget(txt("[b]EMerger[/b]", size=dp(30), color=T.BRAND))
-        b.add_widget(muted("Pay in any UPI app, share the receipt to EMerger, and see where every rupee goes.",
-                           size=T.FONT))
-        b.add_widget(gap(dp(12)))
-        self.err = muted("", color=T.DANGER)
-        from .. import config
-
-        online = app().server_configured or config.ALLOW_SERVER_CHANGE
-        if not online:
-            b.add_widget(muted("Everything works on this phone without an account. Backup to the cloud isn't "
-                               "available in this version yet."))
-        elif self.stage == "mobile":
-            b.add_widget(txt(_("Mobile number")))
-            b.add_widget(detached(self.mobile))
-            b.add_widget(detached(self.name_in))
-            self.btn = AppButton(text=_("Send OTP"))
-            self.btn.bind(on_release=lambda *_: self.send())
-            b.add_widget(self.err)
-            b.add_widget(self.btn)
-        else:
-            b.add_widget(txt(f"Enter the OTP sent to +91 {esc(self.mobile.text)}"))
-            b.add_widget(detached(self.otp))
-            self.btn = AppButton(text=_("Verify"))
-            self.btn.bind(on_release=lambda *_: self.verify())
-            b.add_widget(self.err)
-            b.add_widget(self.btn)
-            ch = secondary(text="Change number")
-            ch.bind(on_release=lambda *_: self._stage("mobile"))
-            b.add_widget(ch)
-        b.add_widget(gap(dp(16)))
-        b.add_widget(muted("We never ask for your UPI PIN, bank or card details. Payments are completed "
-                           "inside your own UPI app."))
-        skip = secondary(text="Use without an account")
-        skip.bind(on_release=lambda *_: app().continue_offline())
-        b.add_widget(skip)
-        b.add_widget(muted("Without an account everything works on this phone; your ledger just isn't backed "
-                           "up.", halign="center"))
-        from .. import config
-
-        if not config.ALLOW_SERVER_CHANGE:
-            return  # release build: fixed server, no settings to show
-        srv = AppButton(text=("Hide server settings" if self.show_server else "Server settings"),
-                        bg=(0, 0, 0, 0), fg=T.MUTED, font_size=T.FONT_SM)
-        srv.bind(on_release=lambda *_: self._toggle_server())
-        b.add_widget(srv)
-        if self.show_server:
-            self.server.text = app().api.base_url
-            b.add_widget(detached(self.server))
-
-    def _toggle_server(self):
-        self.show_server = not self.show_server
-        self.refresh()
-
-    def _stage(self, s):
-        self.stage = s
-        self.refresh()
-
-    def _start(self, label):
-        if self.busy:
-            return False
-        if self.show_server:
-            try:
-                app().set_api_url(self.server.text)
-            except ValueError as e:
-                self.err.text = esc(str(e))
-                return False
-        self.busy = True
-        self.err.text = ""
-        self.btn.disabled = True
-        self.btn.text = label
-        return True
-
-    def _fail(self, e, label):
-        from ..core.sync import OfflineError
-
-        self.busy = False
-        self.btn.disabled = False
-        self.btn.text = label
-        if isinstance(e, OfflineError):
-            self.err.text = (f"Can't reach the server at {esc(app().api.base_url)}. Check your internet "
-                             "connection or the server address in Server settings, or use without an account.")
-        else:
-            self.err.text = esc(str(e))
-
-    def send(self):
-        a = app()
-        if not self._start("Sending OTP..."):
-            return
-        mobile = self.mobile.text
-
-        def ok(out):
-            self.busy = False
-            if out.get("dev_otp"):
-                self.otp.text = out["dev_otp"]
-                toast(f"Dev mode: OTP {out['dev_otp']} filled in")
-            self._stage("otp")
-
-        a.run_bg(lambda: a.api.request_otp(mobile), ok, lambda e: self._fail(e, _("Send OTP")))
-
-    def verify(self):
-        a = app()
-        if not self._start("Verifying..."):
-            return
-        mobile, otp, name = self.mobile.text, self.otp.text, self.name_in.text
-
-        def ok(out):
-            self.busy = False
-            self.stage = "mobile"
-            self.otp.text = ""
-            a.logged_in(out["mobile"], name, out["token"])
-
-        a.run_bg(lambda: a.api.verify_otp(mobile, otp, name), ok, lambda e: self._fail(e, _("Verify")))
-
-
 # ==================================================================== lock
 class LockScreen(BaseScreen):
     """FR-2: local app lock (device biometrics or app PIN)."""
@@ -688,7 +553,7 @@ class DetailScreen(BaseScreen):
         if p.status.is_paid:
             actions.append(("Mark refunded", lambda: confirm_dialog(
                 "Mark refunded?", "Refunded payments are excluded from your spend totals.",
-                lambda: (a.svc.mark_refunded(p.id), self.refresh(), a.sync_soon()), yes="Mark refunded"), None))
+                lambda: (a.svc.mark_refunded(p.id), self.refresh()), yes="Mark refunded"), None))
         actions.append(("Delete expense", lambda: confirm_dialog(
             "Delete this expense?", "It will be removed from your history and totals, with its receipt.",
             lambda: a.delete_expense(p.id), yes="Delete", danger=True), T.DANGER))
@@ -943,40 +808,11 @@ class SettingsScreen(BaseScreen):
         a = app()
         b = self.body
         b.clear_widgets()
-        user = a.db.get_user()
-
-        acct = Card()
-        if user and user.server_token:
-            acct.add_widget(txt(f"[b]{esc(user.name or 'Account')}[/b]"))
-            acct.add_widget(muted(f"+91 {user.mobile} · backed up"))
-            last = a.db.get_setting("last_sync")
-            acct.add_widget(muted(f"Last sync: {last or 'never'}"))
-            s = secondary(text="Sync now")
-            s.bind(on_release=lambda *_: a.sync(manual=True))
-            acct.add_widget(s)
-            from .. import config
-
-            if config.ALLOW_SERVER_CHANGE:
-                srv_in = field("Server address", text=a.api.base_url, input_type="url")
-                srv_btn = secondary(text="Save server address")
-
-                def save_server(*_):
-                    try:
-                        toast(f"Server: {a.set_api_url(srv_in.text)}")
-                    except ValueError as e:
-                        toast(str(e))
-
-                srv_btn.bind(on_release=save_server)
-                acct.add_widget(muted("Backup server"))
-                acct.add_widget(srv_in)
-                acct.add_widget(srv_btn)
-        else:
-            acct.add_widget(txt("[b]Offline mode[/b]"))
-            acct.add_widget(muted("Log in to back up your ledger and see reported payees."))
-            li = AppButton(text=_("Login"))
-            li.bind(on_release=lambda *_: a.go("login", root=True))
-            acct.add_widget(li)
-        b.add_widget(acct)
+        info = Card(bg=T.BRAND_BG, border=T.BRAND)
+        info.add_widget(txt("[b]Your data stays on this phone[/b]", color=T.BRAND_DARK))
+        info.add_widget(muted("EMerger has no account and sends your data to no server. Receipts are read on "
+                              "the phone. Use Export to keep a copy.", color=T.BRAND_DARK))
+        b.add_widget(info)
 
         # App lock
         lock = Card()
@@ -1071,17 +907,12 @@ class SettingsScreen(BaseScreen):
         # Privacy
         priv = Card(bg=T.DANGER_BG, border=T.DANGER)
         priv.add_widget(txt("[b]Privacy[/b]", color=T.DANGER))
-        priv.add_widget(muted("Delete all your data from this phone" + (
-            " and our servers" if user and user.server_token else "") + ". This cannot be undone."))
+        priv.add_widget(muted("Delete all your data from this phone. This cannot be undone."))
         dl = AppButton(text="Delete my data", bg=T.DANGER)
         dl.bind(on_release=lambda *_: confirm_dialog(
-            "Delete all data?", "All payments, categories and settings will be erased.", a.delete_all_data,
+            "Delete all data?", "All expenses, receipt screenshots, categories and settings will be erased.", a.delete_all_data,
             yes="Delete", danger=True))
         priv.add_widget(dl)
-        if user and user.server_token:
-            lo = secondary(text="Log out")
-            lo.bind(on_release=lambda *_: a.logout())
-            priv.add_widget(lo)
         b.add_widget(priv)
         # Error log: what to send us if something goes wrong on a phone.
         errors = a.crash_guard.read()

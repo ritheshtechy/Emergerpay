@@ -1,10 +1,16 @@
 # EMerger security
 
-EMerger never moves money and never asks for a UPI PIN, card or bank login. What it protects is people's spending history: amounts, who they paid, receipt screenshots, and their mobile number. This file lists the protections, the steps to take before going live, and the risks that remain.
+EMerger never moves money and never asks for a UPI PIN, card or bank login. What it protects is people's spending history: amounts, who they paid and receipt screenshots.
+
+**The app has no account and no login, and EMerger's own code makes no network connections.** Receipts are read on the device and the data lives in the app's private storage, so the biggest privacy risk, data on a server, doesn't exist.
+
+One caveat: Google's ML Kit library, which reads the screenshots offline, adds the INTERNET permission to the app and may send Google anonymous usage statistics. It doesn't send your screenshots or text. Mention this in the privacy policy and the Play Data safety form.
+
+The backend in `emergerpay/server/` (OTP login and cloud backup) **isn't used by the app**. It's kept, hardened, for a possible future account feature. Its section below only applies if you turn accounts back on.
 
 ## What is protected
 
-### Backend (`emergerpay/server/`)
+### Backend (`emergerpay/server/`, not used by the app now)
 - **Production mode by default** (`EMP_ENV=production`). The server refuses to start with settings that are unsafe on the internet:
   - the console SMS sender, which writes login codes to logs;
   - the dev OTP shortcut, which returns codes in responses.
@@ -26,7 +32,8 @@ EMerger never moves money and never asks for a UPI PIN, card or bank login. What
 - **Container:** runs as an unprivileged user, with pinned dependencies (`emergerpay/server/requirements.txt`).
 
 ### Android app
-- **Server connection:**
+- **No network use by EMerger:** no login, sync or uploads. The INTERNET permission in the APK comes from ML Kit (usage statistics only).
+- **If accounts return (server connection rules already in the code):**
   - HTTPS only; plain `http` is allowed only for a server on the same machine during development.
   - Certificates are checked against the bundled certifi list, which Android's Python lacks.
   - Release builds use a fixed server address, which users can't change.
@@ -45,7 +52,7 @@ EMerger never moves money and never asks for a UPI PIN, card or bank login. What
 
 ## Go-live checklist
 
-### 1. Backend
+### 1. Backend (only if you turn accounts back on)
 - [ ] Create an **MSG91** account. Register a DLT sender ID and an OTP template whose OTP variable is the code.
 - [ ] Deploy with `render.yaml` (Render) or the `Dockerfile` (any container host). Use a **paid plan with a persistent disk**; the free plan loses the database on restart.
 - [ ] Set the secrets in the host's dashboard, never in the repository: `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`. Keep `EMP_ENV=production`.
@@ -57,7 +64,7 @@ EMerger never moves money and never asks for a UPI PIN, card or bank login. What
 - [ ] Monthly: update pinned dependencies and run `pip-audit -r emergerpay/server/requirements.txt`.
 
 ### 2. App release build
-- [ ] In `emergerpay/config.py` set `API_URL = "https://<your-domain>"` and `ALLOW_SERVER_CHANGE = False`.
+- [ ] In `emergerpay/config.py` set `ALLOW_SERVER_CHANGE = False` (it only matters if accounts return).
 - [ ] Create your signing key **once, on your own computer**. Back it up somewhere safe and never commit it: losing it means you can never update the app.
 
   ```bash
@@ -78,21 +85,21 @@ EMerger never moves money and never asks for a UPI PIN, card or bank login. What
 - [ ] Bump `version` in `buildozer.spec` and `emergerpay/__init__.py` for every release.
 
 ### 3. Privacy and legal (India)
-- [ ] Publish a **privacy policy** that says:
-  - what is collected: mobile number, name, expenses, and receipt data (screenshots stay on the phone);
-  - why it's collected;
-  - how long it's kept;
-  - how to delete it ("Delete my data").
-
-  This meets the DPDP Act 2023 requirements of consent, purpose and erasure.
+- [ ] Publish a **privacy policy** that says plainly:
+  - EMerger collects none of your data;
+  - all data stays on the phone;
+  - receipts are read on the device;
+  - Google's ML Kit may send anonymous usage statistics;
+  - "Delete my data" erases everything.
 - [ ] Fill in Google Play's **Data safety** form to match.
 - [ ] Name a contact for security reports (for example `security@<your-domain>`) in the store listing.
 
 ## Risks that remain
 
-- **SMS OTP** can be defeated by SIM swap or SMS interception. That's acceptable for an expense tracker that can't move money, but don't add payment features on top of it.
-- **The login token** sits in the app's private database. It's safe on a normal phone, but readable on a rooted one (the app warns). Moving it into the Android Keystore would be a further step.
-- **No certificate pinning:** the app trusts any certificate authority in the certifi list. Pinning protects against a mis-issued certificate, but you have to update the app whenever you change certificates.
-- **Rate limits** use a single-process server. They reset on restart, and per-IP limits rely on the host's proxy headers. To run several servers, move the limits to Redis and the database to PostgreSQL.
-- **The server database** is protected by the host's disk encryption, not by EMerger itself.
-- **Receipt reading** runs entirely on the phone (ML Kit, offline), so screenshots are never uploaded.
+- **No backup:** if the phone is lost or the app uninstalled, the data is gone. Users can keep copies with Export (CSV/PDF), which they choose where to save.
+- **Rooted phones:** another app with root access could read EMerger's database and screenshots (the app warns when the phone looks rooted).
+- **Exports in Downloads** can be read by other apps the user has given file access to. They're created only when the user taps Export.
+- **If accounts return:**
+  - SMS OTP can be defeated by SIM swap.
+  - The login token would sit in app storage (the Android Keystore would be stronger).
+  - The rate limits assume one server process.
