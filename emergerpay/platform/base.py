@@ -78,6 +78,15 @@ class Platform:
     def vibrate(self) -> None:
         pass
 
+    def open_url(self, url: str) -> bool:
+        """Open a web page in the browser (the ad links)."""
+        import webbrowser
+
+        try:
+            return webbrowser.open(url)
+        except Exception:
+            return False
+
     def move_to_background(self) -> bool:
         """Back pressed on a root screen. Return True if handled (app stays alive)."""
         return False

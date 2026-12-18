@@ -23,6 +23,7 @@ sys.path.insert(0, ROOT)
 DATA = tempfile.mkdtemp()
 os.environ["EMP_DATA_DIR"] = DATA
 os.environ["KIVY_NO_ARGS"] = "1"
+os.environ["EMP_ADS_URL"] = ""      # built-in ads only: no network in tests
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
 if SHOTS:
     os.makedirs(SHOTS, exist_ok=True)
@@ -245,6 +246,65 @@ def share(kind=None, text=""):
     from emergerpay.platform.base import SharedItem
 
     app.import_shared(SharedItem(image_path=receipt_png(kind) if kind else None, text=text))
+
+
+# -------------------------------------------------------------------- ads
+OPENED: list[str] = []
+
+
+def ad_popup():
+    from emergerpay.ui.ads import AdPopup
+
+    p = [m for m in modals() if isinstance(m, AdPopup)]
+    return p[0] if p else None
+
+
+@step("daily ad popup on first open, can't be closed for 10 seconds", 0.5)
+def _():
+    app.platform.open_url = lambda url: OPENED.append(url) or True
+    p = ad_popup()
+    assert p is not None, "daily ad popup did not show"
+    assert p.close_btn.text.startswith("Close in "), p.close_btn.text
+    tap("Close in", partial=True)            # tapping early does nothing
+    assert 8 <= p.left <= 10, p.left
+    back()                                   # back button doesn't skip it
+    p.close()
+    assert ad_popup() is p, "ad closed before the countdown ended"
+    shot("00_ad_popup")
+
+
+@step("tapping the popup opens myjobhunter.in")
+def _():
+    p = ad_popup()
+    p.image.dispatch("on_release")
+    assert OPENED and OPENED[-1].startswith("https://myjobhunter.in"), OPENED
+
+
+@step("after the countdown the ad can be closed", 0.5)
+def _():
+    p = ad_popup()
+    p.left = 1
+    p._tick(1)
+    assert p.close_btn.text == "Close"
+    tap("Close")
+
+
+@step("popup only once a day")
+def _():
+    assert ad_popup() is None, "ad still open"
+    assert app.show_daily_ad() is False, "popup shown twice on the same day"
+
+
+@step("ad banner at the top of home; tap opens myjobhunter.in")
+def _():
+    from emergerpay.ui.ads import AdBanner
+
+    b = [w for w in app.sm.current_screen.walk() if isinstance(w, AdBanner)]
+    assert b and b[0].height > 20 and b[0].opacity == 1, "no banner on home"
+    n = len(OPENED)
+    b[0].image.dispatch("on_release")
+    assert len(OPENED) == n + 1 and "myjobhunter.in" in OPENED[-1]
+    shot("01_home_banner")
 
 
 # -------------------------------------------------------------------- start
@@ -853,6 +913,16 @@ def _():
     screen_is("home")
     assert payment_count() == 0
     assert not os.path.exists(app.receipts_dir), "receipt screenshots left behind"
+
+
+@step("banner on every page that was opened, none on the lock screen")
+def _():
+    from emergerpay.ui.ads import AdBanner
+
+    for scr in app.sm.screens:
+        has = any(isinstance(w, AdBanner) for w in scr.walk())
+        assert has == (scr.name != "lock"), f"banner on {scr.name}: {has}"
+    assert len(app.sm.screens) >= 10, [s.name for s in app.sm.screens]
 
 
 @step("finish")

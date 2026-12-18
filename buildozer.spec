@@ -4,9 +4,9 @@ package.name = emergerpay
 package.domain = org.emerger
 source.dir = .
 source.include_exts = py,png,jpg,kv,ttf,txt
-source.exclude_dirs = tests,tools,bin,.buildozer,.git,emergerpay/server,android
+source.exclude_dirs = tests,tools,bin,.buildozer,.git,emergerpay/server,android,website,docs
 source.exclude_patterns = emergerpay/assets/fonts/NotoSansTamil-Regular.ttf
-version = 0.6.0
+version = 0.7.0
 
 # Pillow: receipt screenshots and PDF export. (ReportLab's p4a recipe downloads from a non-GitHub host.)
 requirements = python3,kivy==2.3.1,pillow,plyer,pyjnius,android,certifi
@@ -20,7 +20,7 @@ fullscreen = 0
 
 # EMerger itself needs no network. (Google ML Kit's library adds INTERNET when the manifests are
 # merged, for its anonymous usage statistics; receipt reading itself runs offline on the phone.)
-android.permissions = POST_NOTIFICATIONS, VIBRATE
+android.permissions = INTERNET, POST_NOTIFICATIONS, VIBRATE
 android.api = 34
 android.build_tools_version = 34.0.0
 android.skip_update = True

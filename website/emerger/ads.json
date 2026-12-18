@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "banner": {
+    "image": "https://myjobhunter.in/emerger/banner.png",
+    "link": "https://myjobhunter.in/"
+  },
+  "popup": {
+    "image": "https://myjobhunter.in/emerger/popup.png",
+    "link": "https://myjobhunter.in/",
+    "seconds": 10
+  }
+}

@@ -14,6 +14,7 @@ from kivy.core.window import Window
 from kivy.uix.screenmanager import NoTransition, ScreenManager, SlideTransition
 
 from .. import APP_NAME
+from ..core.ads import ADS_URL, popup_due
 from ..core.export import export_csv, export_pdf
 from ..core.insights import budget_alerts, month_bounds, month_key, shift_month
 from ..core.reminders import next_alarms
@@ -148,6 +149,9 @@ class EMergerPayApp(App):
         set_language(self.db.get_setting("language", "en") or "en")
         self._apply_font()
         self.svc = PaymentService(self.db)
+        from ..core.ads import AdStore
+
+        self.ads = AdStore(data_dir / "ads", url=os.environ.get("EMP_ADS_URL", ADS_URL))
         self.lock = AppLock(self.db)
         self.flow = Flow()
         self.detail_id: int | None = None
@@ -182,6 +186,7 @@ class EMergerPayApp(App):
         Clock.schedule_once(lambda dt: self._after_start(), 0.6)
 
     def _after_start(self) -> None:
+        self.refresh_ads()
         self.platform.request_notifications()
         if self.platform.is_device_compromised():
             self.compromised_warning = True
@@ -264,6 +269,38 @@ class EMergerPayApp(App):
             Clock.schedule_once(lambda dt: self.import_shared(item), 0.2)
             return
         Clock.schedule_once(lambda dt: self.check_open_payments(), 0.3)
+        Clock.schedule_once(lambda dt: self.show_daily_ad(), 1.0)
+
+    # ------------------------------------------------------------------ ads
+    def refresh_ads(self, force: bool = False) -> None:
+        """Fetch the latest myjobhunter.in ads in the background (at most every few hours)."""
+        def done(changed):
+            if changed:
+                from .ads import refresh_banners
+
+                Clock.schedule_once(lambda dt: refresh_banners(), 0)
+        self.ads.refresh(done, force=force)
+
+    def show_daily_ad(self) -> bool:
+        """The popup ad, once a day, on Home, when nothing else is open."""
+        from kivy.uix.modalview import ModalView
+
+        if self.locked or self.sm.current != "home":
+            return False
+        if any(isinstance(w, ModalView) for w in Window.children):
+            return False
+        if not popup_due(self.db.get_setting("ad_popup_day")):
+            return False
+        current = self.ads.current()
+        if not current.enabled or current.popup is None:
+            return False
+        from datetime import date
+
+        from .ads import AdPopup
+
+        self.db.set_setting("ad_popup_day", date.today().isoformat())
+        AdPopup(current.popup, current.seconds).open()
+        return True
 
     # ------------------------------------------------ receipts from any app
     def import_shared(self, item) -> None:
@@ -459,10 +496,12 @@ class EMergerPayApp(App):
         import time
 
         away = time.time() - (self._paused_at or time.time())
+        self.refresh_ads()
         if self.lock.enabled and away > LOCK_AFTER_SECONDS:
-            self.show_lock()
+            self.show_lock()      # the daily ad comes after unlock (enter_home)
         elif self.sm.current in ("home",):
             self.sm.get_screen("home").refresh()
+            Clock.schedule_once(lambda dt: self.show_daily_ad(), 1.0)
 
     def schedule_reminders(self) -> None:
         """Hand the current reminders to the OS so they fire while the app is closed."""

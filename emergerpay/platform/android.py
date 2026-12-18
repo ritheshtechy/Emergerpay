@@ -307,6 +307,17 @@ class AndroidPlatform(Platform):
             log.exception("share failed")
         return saved
 
+    def open_url(self, url: str) -> bool:
+        try:
+            Uri = self.autoclass("android.net.Uri")
+            intent = self.Intent(self.Intent.ACTION_VIEW, Uri.parse(url))
+            intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+            self.activity.startActivity(intent)
+            return True
+        except Exception:
+            log.exception("could not open %s", url)
+            return False
+
     def move_to_background(self) -> bool:
         self.activity.moveTaskToBack(True)
         return True

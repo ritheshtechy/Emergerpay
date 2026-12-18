@@ -2,7 +2,7 @@
 
 EMerger never moves money and never asks for a UPI PIN, card or bank login. What it protects is people's spending history: amounts, who they paid and receipt screenshots.
 
-**The app has no account and no login, and EMerger's own code makes no network connections.** Receipts are read on the device and the data lives in the app's private storage, so the biggest privacy risk, data on a server, doesn't exist.
+**The app has no account and no login. EMerger's own code connects to the internet only to download the myjobhunter.in ads (see below).** Receipts are read on the device and the data lives in the app's private storage, so the biggest privacy risk, data on a server, doesn't exist.
 
 One caveat: Google's ML Kit library, which reads the screenshots offline, adds the INTERNET permission to the app and may send Google anonymous usage statistics. It doesn't send your screenshots or text. Mention this in the privacy policy and the Play Data safety form.
 
@@ -32,7 +32,8 @@ The backend in `emergerpay/server/` (OTP login and cloud backup) **isn't used by
 - **Container:** runs as an unprivileged user, with pinned dependencies (`emergerpay/server/requirements.txt`).
 
 ### Android app
-- **No network use by EMerger:** no login, sync or uploads. The INTERNET permission in the APK comes from ML Kit (usage statistics only).
+- **No uploads by EMerger:** no login, sync or uploads. The only downloads are the ads (below). ML Kit also uses the INTERNET permission (usage statistics only).
+- **Ads (myjobhunter.in):** the app reads `https://myjobhunter.in/emerger/ads.json` at most every 6 hours and downloads the images it names. Only https addresses on myjobhunter.in / www.myjobhunter.in are accepted, for the file, the images, redirects and the tap-through links. The file is capped at 32 KB, each image at 1 MB / 4 megapixels, and images are re-encoded as plain PNG before display. Nothing about the user is sent (a plain `EMerger-app` user agent). If the file is missing or broken, the last good ads, or the built-in ones, are shown. Whoever can edit that file on the website controls what every user sees, so protect that website account.
 - **If accounts return (server connection rules already in the code):**
   - HTTPS only; plain `http` is allowed only for a server on the same machine during development.
   - Certificates are checked against the bundled certifi list, which Android's Python lacks.

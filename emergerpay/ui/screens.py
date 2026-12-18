@@ -133,6 +133,7 @@ class BaseScreen(Screen):
     back = True
     scroll = True
     nav = False
+    ads = True            # the myjobhunter.in banner under the title
 
     def __init__(self, **kw):
         super().__init__(**kw)
@@ -146,6 +147,10 @@ class BaseScreen(Screen):
         self.root_box = BoxLayout(orientation="vertical")
         self.header = Header(title=_(self.title), back=self.back)
         self.root_box.add_widget(self.header)
+        if self.ads:
+            from .ads import AdBanner
+
+            self.root_box.add_widget(AdBanner())
         self.body = ListBox(padding=[dp(16), dp(14)], spacing=dp(12))
         if self.scroll:
             sv = ScrollView(do_scroll_x=False, bar_width=dp(3))
@@ -204,6 +209,7 @@ class LockScreen(BaseScreen):
     title = "Unlock"
     back = False
     scroll = False
+    ads = False
 
     def refresh(self):
         b = self.body
@@ -826,7 +832,9 @@ class SettingsScreen(BaseScreen):
         info = Card(bg=T.BRAND_BG, border=T.BRAND)
         info.add_widget(txt("[b]Your data stays on this phone[/b]", color=T.BRAND_DARK))
         info.add_widget(muted("EMerger has no account and sends your data to no server. Receipts are read on "
-                              "the phone. Use Export to keep a copy.", color=T.BRAND_DARK))
+                              "the phone. Use Export to keep a copy.\nAds: the app downloads the current "
+                              "myjobhunter.in ad pictures. Nothing about you or your expenses is sent.",
+                              color=T.BRAND_DARK))
         b.add_widget(info)
 
         # App lock
