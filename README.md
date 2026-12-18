@@ -117,3 +117,7 @@ The APK lands in `bin/`. It is about 67 MB, mostly the offline text-recognition 
 - **Tamil:** only the main labels are translated, and switching language needs an app restart.
 - **iOS:** not built.
 - **Encryption at rest:** the database relies on Android's file-based encryption.
+
+## Known issues
+
+- **Some Google Pay receipts aren't read (0.6.0).** A dark-mode Google Pay receipt for ₹1 came back with no text at all, so the amount and "Paid to" stay empty and must be typed in. Receipts from other UPI apps are read. Next step: share that receipt again and check **Settings → Error log**, which records the image size and the reader's reason.
