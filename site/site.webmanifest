@@ -1,0 +1,8 @@
+{
+  "name": "EMerger – UPI Expense Tracker",
+  "short_name": "EMerger",
+  "icons": [{"src": "/images/icon-192.png", "sizes": "192x192", "type": "image/png"}],
+  "theme_color": "#0f6b5c",
+  "background_color": "#ffffff",
+  "display": "browser"
+}
