@@ -274,7 +274,7 @@ class HomeScreen(BaseScreen):
         how.add_widget(muted("1. Pay in Google Pay, PhonePe, Paytm or any UPI app.\n"
                              "2. On the success screen tap [b]Share[/b] and choose [b]EMerger[/b].\n"
                              "3. Pick what the expense was and confirm.", color=T.BRAND_DARK))
-        add = AppButton(text="Add from receipt", height=dp(64), font_size=T.FONT_LG)
+        add = AppButton(text="Add from receipt")   # standard (medium) button size
         add.bind(on_release=lambda *_: a.open_import())
         how.add_widget(add)
         b.add_widget(how)
@@ -285,9 +285,6 @@ class HomeScreen(BaseScreen):
         card.add_widget(txt(f"[b]{format_inr(summary.total)}[/b]", size=T.FONT_XL))
         card.add_widget(muted(f"{summary.count} expenses" + (
             f" · last month {format_inr(summary.previous_total)}" if summary.previous_total else "")))
-        card_btn = secondary(text=_("Insights"))
-        card_btn.bind(on_release=lambda *_: a.go("insights", root=True))
-        card.add_widget(card_btn)
         b.add_widget(card)
 
         open_ = a.svc.open_payments()
