@@ -215,15 +215,7 @@ class LockScreen(BaseScreen):
         b = self.body
         b.clear_widgets()
         self.pin = ""
-        from pathlib import Path
-
-        from kivy.uix.image import Image as KImage
-
-        mark = Path(__file__).resolve().parents[1] / "assets" / "brand" / "mark.png"
-        if mark.exists():
-            b.add_widget(KImage(source=str(mark), fit_mode="contain", size_hint_y=None, height=dp(64)))
-        else:
-            b.add_widget(gap(dp(20)))
+        b.add_widget(gap(dp(20)))
         b.add_widget(txt("[b]Enter app PIN[/b]", size=T.FONT_LG, halign="center"))
         b.add_widget(muted("This is your EMerger lock, not your UPI PIN.", halign="center"))
         self.dots = txt("", size=dp(30), halign="center")
