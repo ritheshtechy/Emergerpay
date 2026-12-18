@@ -6,10 +6,10 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,ttf,txt
 source.exclude_dirs = tests,tools,bin,.buildozer,.git,emergerpay/server,android
 source.exclude_patterns = emergerpay/assets/fonts/NotoSansTamil-Regular.ttf
-version = 0.3.3
+version = 0.4.0
 
 # Pillow: receipt screenshots and PDF export. (ReportLab's p4a recipe downloads from a non-GitHub host.)
-requirements = python3,kivy==2.3.1,pillow,plyer,pyjnius,android
+requirements = python3,kivy==2.3.1,pillow,plyer,pyjnius,android,certifi
 
 icon.filename = %(source.dir)s/emergerpay/assets/icon.png
 presplash.filename = %(source.dir)s/emergerpay/assets/presplash.png
@@ -36,6 +36,8 @@ android.manifest.launch_mode = singleTask
 # On-device text recognition for receipt screenshots (offline, bundled model)
 android.gradle_dependencies = com.google.mlkit:text-recognition:16.0.1
 android.accept_sdk_license = True
+# Release builds: an APK you sign with YOUR keystore (see SECURITY.md); Play Store needs "aab".
+android.release_artifact = apk
 android.enable_androidx = True
 
 [buildozer]

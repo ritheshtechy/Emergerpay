@@ -66,7 +66,15 @@ public class Reminders extends BroadcastReceiver {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setAutoCancel(true);
+                .setAutoCancel(true)
+                // Amounts and payee names stay hidden on a secured lock screen.
+                .setVisibility(Notification.VISIBILITY_PRIVATE);
+        Notification.Builder pub = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
+        pub.setSmallIcon(ctx.getApplicationInfo().icon)
+                .setContentTitle("EMerger")
+                .setContentText("You have a reminder");
+        b.setPublicVersion(pub.build());
         if (pi != null) b.setContentIntent(pi);
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         try {

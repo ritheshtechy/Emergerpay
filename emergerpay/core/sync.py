@@ -1,4 +1,4 @@
-"""Client for the EMerger API: login, push/pull payments, flagged payees.
+"""Client for the EMerger API: login, backup/sync of the expense ledger.
 
 Uses only the standard library so it packages cleanly for Android.
 All calls are best-effort: local data is the source of truth and sync
@@ -21,6 +21,48 @@ from .storage import Storage
 log = logging.getLogger("emergerpay.sync")
 
 
+def check_server_url(url: str) -> str:
+    """Normalise a server address; only https (plain http just for local dev servers).
+
+    Raises ValueError for anything else, so a token or expense data is never
+    sent unencrypted or to a non-web address (file:, ftp:, ...).
+    """
+    from urllib.parse import urlsplit
+
+    from ..config import DEV_HTTP_HOSTS
+
+    url = (url or "").strip().rstrip("/")
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if not host or parts.username or parts.password or parts.query or parts.fragment:
+        raise ValueError("Enter a server address like https://api.example.com")
+    if parts.scheme == "https" or (parts.scheme == "http" and host in DEV_HTTP_HOSTS):
+        return url
+    raise ValueError("The server address must start with https://")
+
+
+_SSL_CONTEXT = None
+
+
+def _ssl_context():
+    """Certificate checking with certifi's list of trusted authorities.
+
+    Python on Android has no system certificate list, so without this every
+    https request fails (and nobody should "fix" that by turning checks off).
+    """
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        import ssl
+
+        try:
+            import certifi
+
+            _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            _SSL_CONTEXT = ssl.create_default_context()
+    return _SSL_CONTEXT
+
+
 class APIError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -39,14 +81,19 @@ class APIClient:
     timeout: float = 10.0
 
     def _call(self, method: str, path: str, body=None):
+        try:
+            base = check_server_url(self.base_url)
+        except ValueError as e:
+            raise APIError(0, str(e)) from e
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base_url.rstrip("/") + path, data=data, method=method)
+        req = urllib.request.Request(base + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")
         if self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read()
+            ctx = _ssl_context() if base.startswith("https://") else None
+            with urllib.request.urlopen(req, timeout=self.timeout, context=ctx) as resp:  # nosec B310: checked
+                raw = resp.read(5_000_000)
         except urllib.error.HTTPError as e:
             try:
                 detail = json.loads(e.read() or b"{}").get("detail", e.reason)
@@ -81,11 +128,6 @@ class APIClient:
     def pull(self, since: int = 0) -> list[dict]:
         return self._call("GET", f"/sync/payments?since={int(since)}")
 
-    def report(self, vpa: str, reason: str = "") -> None:
-        self._call("POST", "/reports", {"vpa": vpa, "reason": reason})
-
-    def flagged(self) -> list[str]:
-        return self._call("GET", "/flagged")["vpas"]
 
 
 def payment_records(db: Storage) -> tuple[list[int], list[dict]]:
@@ -136,13 +178,4 @@ def sync_now(db: Storage, client: APIClient) -> dict:
         db.mark_synced([p.id])  # type: ignore[list-item]
         restored += 1
 
-    flagged = client.flagged()
-    db.set_setting("flagged_vpas", json.dumps(flagged))
-    return {"pushed": pushed, "restored": restored, "flagged": len(flagged)}
-
-
-def cached_flagged(db: Storage) -> set[str]:
-    try:
-        return set(json.loads(db.get_setting("flagged_vpas", "[]") or "[]"))
-    except ValueError:
-        return set()
+    return {"pushed": pushed, "restored": restored}

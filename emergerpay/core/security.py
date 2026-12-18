@@ -15,7 +15,9 @@ from .storage import Storage
 
 ITERATIONS = 200_000
 MAX_ATTEMPTS = 5
-LOCKOUT_SECONDS = 30
+# Each further round of 5 wrong PINs locks for longer (seconds).
+LOCKOUT_STEPS = [30, 120, 600, 1800, 3600]
+LOCKOUT_SECONDS = LOCKOUT_STEPS[0]
 
 
 def _hash(pin: str, salt: bytes) -> str:
@@ -66,7 +68,7 @@ class AppLock:
         self.db.set_setting("lock_failures", "0")
 
     def disable(self) -> None:
-        for k in ("lock_salt", "lock_hash", "lock_failures", "lock_until", "lock_biometric", "lock_len"):
+        for k in ("lock_salt", "lock_hash", "lock_failures", "lock_until", "lock_biometric", "lock_len", "lock_strikes"):
             self.db.set_setting(k, None)
 
     def locked_out_for(self) -> int:
@@ -81,10 +83,14 @@ class AppLock:
         if self.matches(pin):
             self.db.set_setting("lock_len", str(len(pin)))
             self.db.set_setting("lock_failures", "0")
+            self.db.set_setting("lock_strikes", "0")
             return True
         fails = int(self.db.get_setting("lock_failures", "0") or 0) + 1
         self.db.set_setting("lock_failures", str(fails))
         if fails >= MAX_ATTEMPTS:
-            self.db.set_setting("lock_until", str(self.clock() + LOCKOUT_SECONDS))
+            strikes = int(self.db.get_setting("lock_strikes", "0") or 0)
+            wait = LOCKOUT_STEPS[min(strikes, len(LOCKOUT_STEPS) - 1)]
+            self.db.set_setting("lock_until", str(self.clock() + wait))
+            self.db.set_setting("lock_strikes", str(strikes + 1))
             self.db.set_setting("lock_failures", "0")
         return False

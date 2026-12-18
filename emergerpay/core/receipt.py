@@ -331,6 +331,8 @@ def parse_receipt(text: str, layout: str = "") -> ReceiptData:
     layout (from the phone's text reader) has "height<TAB>line" rows; when
     present the amount is taken from the tallest number on the screenshot.
     """
+    text = (text or "")[:20_000]          # untrusted input from other apps: bounded work
+    layout = (layout or "")[:40_000]
     lines = _clean_lines(text)
     joined = "\n".join(lines)
     name, vpa = _find_payee(lines)

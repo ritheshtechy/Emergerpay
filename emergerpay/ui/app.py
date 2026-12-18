@@ -23,7 +23,7 @@ from ..core.security import AppLock
 from ..core.service import PaymentService
 from ..core.status import NextStep
 from ..core.storage import Storage
-from ..core.sync import APIClient, APIError, OfflineError, cached_flagged, sync_now
+from ..core.sync import APIClient, APIError, OfflineError, sync_now
 from ..platform import get_platform
 from . import theme as T
 from .i18n import set_language
@@ -36,7 +36,11 @@ from .widgets import toast
 
 log = logging.getLogger("emergerpay")
 
-DEFAULT_API = os.environ.get("EMP_API_URL", "http://127.0.0.1:8000")
+from .. import config  # noqa: E402
+
+# Release builds: only config.API_URL. Development builds may override it.
+DEFAULT_API = config.API_URL or (os.environ.get("EMP_API_URL", "http://127.0.0.1:8000")
+                                 if config.ALLOW_SERVER_CHANGE else "")
 LOCK_AFTER_SECONDS = 60
 REASK_AFTER_SECONDS = 30 * 60   # after "Not sure", don't ask again on every app open
 FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
@@ -131,10 +135,11 @@ class EMergerPayApp(App):
         self.db = Storage(os.environ.get("EMP_DB_PATH") or data_dir / "emergerpay.db")
         set_language(self.db.get_setting("language", "en") or "en")
         self._apply_font()
-        self.svc = PaymentService(self.db, flagged_vpas=cached_flagged(self.db))
+        self.svc = PaymentService(self.db)
         self.lock = AppLock(self.db)
         user = self.db.get_user()
-        self.api = APIClient(self.db.get_setting("api_url", DEFAULT_API) or DEFAULT_API,
+        stored = self.db.get_setting("api_url") if config.ALLOW_SERVER_CHANGE else None
+        self.api = APIClient(stored or DEFAULT_API,
                              token=user.server_token if user else "")
         self.flow = Flow()
         self.detail_id: int | None = None
@@ -157,6 +162,7 @@ class EMergerPayApp(App):
         return self.sm
 
     def on_start(self):
+        self.platform.set_secure_screen(self.db.get_setting("secure_screen", "1") == "1")
         self.platform.request_notifications()
         self.platform.set_share_handler(self.import_shared)
         shared = self.platform.take_shared()
@@ -265,6 +271,9 @@ class EMergerPayApp(App):
         """A receipt shared from Google Pay, PhonePe, Paytm, the gallery..."""
         if self.locked or self.sm.current == "login":
             self._pending_share = item   # handled after unlock / login
+            return
+        if getattr(item, "error", "") and not item.image_path and not item.text:
+            toast(item.error, duration=4)
             return
         scr = self.sm.get_screen("import")
         self.go("import", root=True)
@@ -478,10 +487,20 @@ class EMergerPayApp(App):
 
         threading.Thread(target=work, daemon=True).start()
 
+    @property
+    def server_configured(self) -> bool:
+        return bool(self.api.base_url)
+
     def set_api_url(self, url: str) -> str:
-        url = url.strip().rstrip("/")
+        """Development builds only. Raises ValueError for a non-https or malformed address."""
+        from ..core.sync import check_server_url
+
+        if not config.ALLOW_SERVER_CHANGE:
+            raise ValueError("The server address can't be changed in this version of the app")
+        url = url.strip()
         if url and "://" not in url:
             url = "https://" + url
+        url = check_server_url(url) if url else ""
         self.db.set_setting("api_url", url or None)
         self.api.base_url = url or DEFAULT_API
         return self.api.base_url
@@ -506,7 +525,6 @@ class EMergerPayApp(App):
             try:
                 out = sync_now(self.db, self.api)
                 self.db.set_setting("last_sync", datetime.now().strftime("%d %b %Y, %I:%M %p"))
-                self.svc.flagged_vpas = {v.lower() for v in cached_flagged(self.db)}
                 msg = f"Synced · {out['pushed']} sent" + (f", {out['restored']} restored" if out["restored"] else "")
             except OfflineError as e:
                 msg = str(e)

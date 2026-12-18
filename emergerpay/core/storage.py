@@ -514,6 +514,6 @@ class Storage:
         """DPDP: delete all personal data on request."""
         with self.tx() as c:
             for t in ("expense", "budget", "payment", "payee", "user", "settings"):
-                c.execute(f"DELETE FROM {t}")
+                c.execute(f"DELETE FROM {t}")  # nosec B608: fixed table names, no user input
             c.execute("DELETE FROM category WHERE is_default=0")
             c.execute("UPDATE category SET is_hidden=0")

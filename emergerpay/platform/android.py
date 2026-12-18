@@ -13,7 +13,7 @@ from typing import Callable
 
 from kivy.clock import Clock
 
-from .base import Platform
+from .base import MAX_SHARED_BYTES, MAX_SHARED_TEXT, Platform
 
 log = logging.getLogger("emergerpay.android")
 
@@ -98,11 +98,15 @@ class AndroidPlatform(Platform):
         self.activity.startActivityForResult(intent, PICK_IMAGE_REQUEST)
 
     # ------------------------------------------------- shared receipts
-    def _copy_uri(self, uri, name: str) -> Path:
-        """Copy a content:// (or file://) stream into the app's folder so PIL/OCR can open it."""
+    def _copy_uri(self, uri, name: str, max_bytes: int = MAX_SHARED_BYTES) -> Path:
+        """Copy a content:// (or file://) stream into the app's folder so PIL/OCR can open it.
+
+        Files from other apps are untrusted: the copy stops at max_bytes.
+        """
         stream = self.activity.getContentResolver().openInputStream(uri)
         out = self.data_dir() / name
         out.parent.mkdir(parents=True, exist_ok=True)
+        total = 0
         try:
             with open(out, "wb") as fh:
                 buf = bytearray(65536)
@@ -110,7 +114,13 @@ class AndroidPlatform(Platform):
                     n = stream.read(buf)
                     if n == -1:
                         break
+                    total += n
+                    if total > max_bytes:
+                        raise ValueError("This file is too large to be a receipt screenshot.")
                     fh.write(bytes(buf[:n]))
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise
         finally:
             stream.close()
         return out
@@ -126,7 +136,7 @@ class AndroidPlatform(Platform):
         intent = intent if intent is not None else self.activity.getIntent()
         if intent is None or jstr(intent.getAction()) != self.Intent.ACTION_SEND:
             return None
-        text = jstr(intent.getStringExtra(self.Intent.EXTRA_TEXT))
+        text = jstr(intent.getStringExtra(self.Intent.EXTRA_TEXT))[:MAX_SHARED_TEXT]
         uri = intent.getParcelableExtra(self.Intent.EXTRA_STREAM)
         if uri is not None:
             from jnius import cast  # type: ignore
@@ -137,17 +147,20 @@ class AndroidPlatform(Platform):
             clip = intent.getClipData()
             if clip is not None and clip.getItemCount() > 0:
                 uri = clip.getItemAt(0).getUri()
-        image = None
+        image, error = None, ""
         if uri is not None:
             try:
                 image = str(self._copy_uri(uri, "shared_receipt.img"))
+            except ValueError as e:
+                error = str(e)
             except Exception:
                 log.exception("could not read the shared image")
+                error = "Couldn't open the shared file."
         # Consume it so a restart or rotation doesn't import it again.
         self.activity.setIntent(self.Intent())
-        if not image and not text:
+        if not image and not text and not error:
             return None
-        return SharedItem(image_path=image, text=text)
+        return SharedItem(image_path=image, text=text, error=error)
 
     def _on_new_intent(self, intent):
         # A share arriving while the app is already open.
@@ -196,6 +209,21 @@ class AndroidPlatform(Platform):
             self._ocr_pending.discard(done)
             log.exception("could not start reading the screenshot")
             _main(on_done, "", f"{type(e).__name__}: {e}", "")
+
+    def set_secure_screen(self, on: bool) -> None:
+        from android.runnable import run_on_ui_thread  # type: ignore
+
+        LayoutParams = self.autoclass("android.view.WindowManager$LayoutParams")
+        window = self.activity.getWindow()
+
+        @run_on_ui_thread
+        def apply():
+            if on:
+                window.addFlags(LayoutParams.FLAG_SECURE)
+            else:
+                window.clearFlags(LayoutParams.FLAG_SECURE)
+
+        apply()
 
     def is_device_compromised(self) -> bool:
         Build = self.autoclass("android.os.Build")

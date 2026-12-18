@@ -211,7 +211,13 @@ class LoginScreen(BaseScreen):
                            size=T.FONT))
         b.add_widget(gap(dp(12)))
         self.err = muted("", color=T.DANGER)
-        if self.stage == "mobile":
+        from .. import config
+
+        online = app().server_configured or config.ALLOW_SERVER_CHANGE
+        if not online:
+            b.add_widget(muted("Everything works on this phone without an account. Backup to the cloud isn't "
+                               "available in this version yet."))
+        elif self.stage == "mobile":
             b.add_widget(txt(_("Mobile number")))
             b.add_widget(detached(self.mobile))
             b.add_widget(detached(self.name_in))
@@ -237,6 +243,10 @@ class LoginScreen(BaseScreen):
         b.add_widget(skip)
         b.add_widget(muted("Without an account everything works on this phone; your ledger just isn't backed "
                            "up.", halign="center"))
+        from .. import config
+
+        if not config.ALLOW_SERVER_CHANGE:
+            return  # release build: fixed server, no settings to show
         srv = AppButton(text=("Hide server settings" if self.show_server else "Server settings"),
                         bg=(0, 0, 0, 0), fg=T.MUTED, font_size=T.FONT_SM)
         srv.bind(on_release=lambda *_: self._toggle_server())
@@ -257,7 +267,11 @@ class LoginScreen(BaseScreen):
         if self.busy:
             return False
         if self.show_server:
-            app().set_api_url(self.server.text)
+            try:
+                app().set_api_url(self.server.text)
+            except ValueError as e:
+                self.err.text = esc(str(e))
+                return False
         self.busy = True
         self.err.text = ""
         self.btn.disabled = True
@@ -940,12 +954,22 @@ class SettingsScreen(BaseScreen):
             s = secondary(text="Sync now")
             s.bind(on_release=lambda *_: a.sync(manual=True))
             acct.add_widget(s)
-            srv_in = field("Server address", text=a.api.base_url, input_type="url")
-            srv_btn = secondary(text="Save server address")
-            srv_btn.bind(on_release=lambda *_: toast(f"Server: {a.set_api_url(srv_in.text)}"))
-            acct.add_widget(muted("Backup server"))
-            acct.add_widget(srv_in)
-            acct.add_widget(srv_btn)
+            from .. import config
+
+            if config.ALLOW_SERVER_CHANGE:
+                srv_in = field("Server address", text=a.api.base_url, input_type="url")
+                srv_btn = secondary(text="Save server address")
+
+                def save_server(*_):
+                    try:
+                        toast(f"Server: {a.set_api_url(srv_in.text)}")
+                    except ValueError as e:
+                        toast(str(e))
+
+                srv_btn.bind(on_release=save_server)
+                acct.add_widget(muted("Backup server"))
+                acct.add_widget(srv_in)
+                acct.add_widget(srv_btn)
         else:
             acct.add_widget(txt("[b]Offline mode[/b]"))
             acct.add_widget(muted("Log in to back up your ledger and see reported payees."))
@@ -976,6 +1000,22 @@ class SettingsScreen(BaseScreen):
             lock.add_widget(on)
         b.add_widget(lock)
 
+
+        # Privacy on screen
+        sec = Card()
+        sec.add_widget(txt("[b]Screen privacy[/b]"))
+        hide = a.db.get_setting("secure_screen", "1") == "1"
+        hb = secondary(text=f"Hide EMerger in screenshots and recent apps: {'on' if hide else 'off'}")
+
+        def toggle_hide(*_):
+            a.db.set_setting("secure_screen", "0" if hide else "1")
+            a.platform.set_secure_screen(not hide)
+            self.refresh()
+
+        hb.bind(on_release=toggle_hide)
+        sec.add_widget(hb)
+        sec.add_widget(muted("Stops other apps and screen recordings from capturing your expenses."))
+        b.add_widget(sec)
 
         # Reminders
         rem = Card()

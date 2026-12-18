@@ -129,3 +129,20 @@ def test_keypad_keeps_leading_zero_for_pins_only():
     assert typed("007.5") == "7.5"
     assert typed("12.345") == "12.34"
     assert typed("1..2<") == "1."
+
+
+def test_lockout_grows_with_repeated_failures(db):
+    t = [1000.0]
+    lock = AppLock(db, clock=lambda: t[0])
+    lock.set_pin("482613")
+    waits = []
+    for _ in range(3):
+        for _ in range(5):
+            lock.verify("000000")
+        waits.append(lock.locked_out_for())
+        t[0] += waits[-1] + 1
+    assert waits == [30, 120, 600]
+    assert lock.verify("482613")                     # correct PIN resets the escalation
+    for _ in range(5):
+        lock.verify("000000")
+    assert lock.locked_out_for() == 30

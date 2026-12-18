@@ -33,6 +33,10 @@ def preview_copy(path: str) -> str | None:
     try:
         from PIL import Image as PILImage, ImageOps
 
+        from ..core.service import MAX_IMAGE_PIXELS
+
+        PILImage.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
         out_dir = Path(path).parent / "receipt_previews"
         out_dir.mkdir(parents=True, exist_ok=True)
         for old in out_dir.glob("*.png"):
@@ -45,6 +49,22 @@ def preview_copy(path: str) -> str | None:
         return str(out)
     except Exception:
         return None
+
+
+def image_problem(path: str) -> str:
+    """Why an image from another app can't be used ("" if it's fine). Reads only the header."""
+    try:
+        from PIL import Image as PILImage
+
+        from ..core.service import MAX_IMAGE_PIXELS
+
+        with PILImage.open(path) as im:
+            w, h = im.size
+        if w * h > MAX_IMAGE_PIXELS:
+            return "This image is too large to be a receipt screenshot."
+        return ""
+    except Exception:
+        return "This file isn't an image EMerger can read."
 
 
 class ImportScreen(BaseScreen):
@@ -90,7 +110,11 @@ class ImportScreen(BaseScreen):
         self.reading = True
         if app().sm.current == self.name:
             self.refresh()
-        if image_path:
+        problem = image_problem(image_path) if image_path else ""
+        if problem:
+            self.image_path = None
+            self._read_done("", problem, "")
+        elif image_path:
             app().platform.read_text(image_path, self._read_done)
         else:
             self._read_done("", "", "")

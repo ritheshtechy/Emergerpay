@@ -157,3 +157,25 @@ def test_read_text_passes_line_heights(plat, tmp_path):
     plat.read_text(str(tmp_path / "r.png"), lambda *a: got.append(a))
     ocr.nextLayout = ""
     assert got == [("Paid to\nCafe\n150", "", "28\tPaid to\n30\tCafe\n96\t150\n")]
+
+
+def test_secure_screen_flag(plat):
+    plat.set_secure_screen(True)
+    assert plat.activity.window.flags & 8192
+    plat.set_secure_screen(False)
+    assert not plat.activity.window.flags & 8192
+
+
+def test_shared_file_too_large_is_refused(plat, monkeypatch):
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    from jnius import cast
+
+    shared.putExtra("android.intent.extra.STREAM",
+                    cast("android.os.Parcelable", plat.J("android.net.Uri").parse("content://x/huge.png")))
+    plat.activity.setIntent(shared)
+    monkeypatch.setattr(plat.mod, "MAX_SHARED_BYTES", 3)          # the fake stream is 5 bytes
+    real = plat._copy_uri
+    monkeypatch.setattr(plat, "_copy_uri", lambda uri, name: real(uri, name, max_bytes=3))
+    item = plat.take_shared()
+    assert item.image_path is None and "too large" in item.error

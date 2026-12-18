@@ -61,6 +61,9 @@ class CategorySuggestion:
     reason: str = ""
 
 
+MAX_IMAGE_PIXELS = 40_000_000   # a phone screenshot is ~3 million pixels
+
+
 def save_receipt_image(src: str, receipts_dir, name: str) -> str:
     """Keep a compressed copy of the receipt screenshot; returns its path ("" on failure)."""
     from pathlib import Path
@@ -68,6 +71,7 @@ def save_receipt_image(src: str, receipts_dir, name: str) -> str:
     try:
         from PIL import Image, ImageOps
 
+        Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS   # refuse decompression bombs
         out_dir = Path(receipts_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         out = out_dir / f"{name}.jpg"

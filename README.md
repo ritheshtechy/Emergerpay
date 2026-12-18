@@ -19,6 +19,10 @@ EMerger never moves money and never asks for a UPI PIN or bank details.
 ### Why it doesn't pay QR codes itself
 Earlier versions handed payments from a scanned QR to the user's UPI app. Under UPI rules, apps that aren't licensed UPI apps are refused for most payments: person-to-person ("limit exceeded" in Google Pay, "declined for security reasons" in PhonePe) and small QR-only merchants ("payment through a link is not allowed for this merchant"). So EMerger tracks payments made in any UPI app instead. Paying from inside EMerger would need a licence as a UPI app (a TPAP, with a PSP bank partner).
 
+## Security
+
+See **[SECURITY.md](SECURITY.md)** for the protections and the go-live checklist (backend deployment, signed release build, privacy policy).
+
 ## What's in the repo
 
 ```
@@ -72,10 +76,10 @@ python -m pytest
 xvfb-run -a python tools/ui_full_test.py screenshots/
 ```
 
-**Backend.** `EMP_DEV_OTP=1` returns the OTP in the response, so you can test without an SMS gateway.
+**Backend (development).** `EMP_DEV_OTP=1` returns the OTP in the response, so you can test without an SMS gateway. Production mode (the default) refuses both settings; see SECURITY.md.
 
 ```bash
-EMP_DEV_OTP=1 uvicorn emergerpay.server.app:create_app --factory --port 8000
+EMP_ENV=development EMP_DEV_OTP=1 uvicorn emergerpay.server.app:create_app --factory --port 8000
 ```
 
 **App on desktop.** Use **Add from receipt → Upload screenshot** (reads the image with Tesseract if installed) or **Enter it myself**.
@@ -103,7 +107,7 @@ In the app, set the backup server under **Server settings** on the login screen,
 
 - **Not yet tested on many real phones.** How accurately ML Kit reads each UPI app's receipt layout, and whether each app's Share sends an image or text, still needs checking on devices. Every field can be corrected in the popup before confirming.
 - **One action per payment.** Sharing the receipt is manual. Automatic capture would come from payment notifications (needs Notification access) or bank SMS (needs Google Play's "SMS-based money management" approval).
-- **Backend not deployed:** OTP texts use a console placeholder; connect a DLT-registered SMS provider and host the server for login and backup.
+- **Backend not deployed yet:** follow the checklist in SECURITY.md (MSG91 for OTP texts, `render.yaml` or `Dockerfile`).
 - **Accessibility:** Kivy doesn't work properly with TalkBack.
 - **Tamil:** only the main labels are translated, and switching language needs an app restart.
 - **iOS:** not built.

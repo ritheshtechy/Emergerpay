@@ -6,7 +6,7 @@ import pytest
 import uvicorn
 
 from emergerpay.core.storage import Storage
-from emergerpay.core.sync import APIClient, APIError, OfflineError, cached_flagged, sync_now
+from emergerpay.core.sync import APIClient, APIError, OfflineError, sync_now
 from emergerpay.server.app import create_app
 from emergerpay.server.sms import ConsoleSender
 from tests.test_service import pay
@@ -15,7 +15,7 @@ from tests.test_service import pay
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     sms = ConsoleSender()
-    app = create_app(str(tmp_path_factory.mktemp("srv") / "s.db"), sms=sms, dev_otp=False)
+    app = create_app(str(tmp_path_factory.mktemp("srv") / "s.db"), sms=sms, dev_otp=False, env="development")
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -66,18 +66,12 @@ def test_sync_roundtrip_and_restore(server, svc, db):
     assert fresh.get_expense(restored.id).tags == ["weekly"]
 
 
-def test_flagged_threshold_and_delete(server, db):
+def test_delete_account(server, db):
     url, sms = server
-    clients = [login(url, sms, m) for m in ("9000000001", "9000000002", "9000000003")]
-    for c in clients[:2]:
-        c.report("scam@ybl", "fake refund")
-    assert clients[0].flagged() == []
-    clients[2].report("SCAM@ybl")
-    sync_now(db, clients[0])
-    assert cached_flagged(db) == {"scam@ybl"}
-    clients[0].delete_account()
+    c = login(url, sms, "9000000001")
+    c.delete_account()
     with pytest.raises(APIError):
-        clients[0].pull()
+        c.pull()
 
 
 def test_offline():

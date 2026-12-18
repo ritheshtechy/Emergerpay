@@ -38,7 +38,7 @@ _sock = socket.socket()
 _sock.bind(("127.0.0.1", 0))
 PORT = _sock.getsockname()[1]
 _sock.close()
-_srv = uvicorn.Server(uvicorn.Config(create_app(os.path.join(DATA, "srv.db"), dev_otp=True),
+_srv = uvicorn.Server(uvicorn.Config(create_app(os.path.join(DATA, "srv.db"), dev_otp=True, env="development"),
                                      host="127.0.0.1", port=PORT, log_level="error"))
 threading.Thread(target=_srv.run, daemon=True).start()
 while not _srv.started:
@@ -600,6 +600,22 @@ def _():
     tap("See payments")
     screen_is("history")
     tap("Settings")
+
+
+@step("screen privacy on by default, can be turned off and on")
+def _():
+    assert app.db.get_setting("secure_screen", "1") == "1"
+    tap("Hide EMerger in screenshots and recent apps: on")
+    assert app.db.get_setting("secure_screen") == "0"
+    tap("Hide EMerger in screenshots and recent apps: off")
+    assert app.db.get_setting("secure_screen") == "1"
+
+
+@step("backup server must be https")
+def _():
+    type_into("Server address", "http://evil.example.com")
+    tap("Save server address")
+    assert app.api.base_url != "http://evil.example.com", "insecure server address accepted"
 
 
 @step("reminders")

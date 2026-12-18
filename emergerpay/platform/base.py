@@ -16,6 +16,11 @@ class SharedItem:
 
     image_path: str | None = None
     text: str = ""
+    error: str = ""          # why the shared item couldn't be used (e.g. too large)
+
+
+MAX_SHARED_BYTES = 25 * 1024 * 1024    # no receipt screenshot is anywhere near this
+MAX_SHARED_TEXT = 20_000
 
 
 class Platform:
@@ -44,6 +49,9 @@ class Platform:
         on_done("", "Reading screenshots isn't available on this device", "")
 
     # ---- security ------------------------------------------------------
+    def set_secure_screen(self, on: bool) -> None:
+        """Hide the app's content from screenshots, screen recording and the recent-apps view."""
+
     def is_device_compromised(self) -> bool:
         return False
 
