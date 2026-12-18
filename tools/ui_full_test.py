@@ -695,6 +695,7 @@ def _():
 @step("partial PIN not counted; unlock back to insights")
 def _():
     screen_is("lock")
+    shot("08_lock")
     keypad("0426")
     assert app.db.get_setting("lock_failures") == "0"
     keypad("13")
