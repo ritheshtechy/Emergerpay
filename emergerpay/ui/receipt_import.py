@@ -67,6 +67,31 @@ def image_problem(path: str) -> str:
         return "This file isn't an image EMerger can read."
 
 
+def enhanced_copy(path: str) -> str | None:
+    """A copy that's easier to read: grayscale, dark mode inverted, contrast boosted, enlarged."""
+    try:
+        from PIL import Image as PILImage, ImageOps, ImageStat
+
+        from ..core.service import MAX_IMAGE_PIXELS
+
+        PILImage.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+        with PILImage.open(path) as im:
+            g = ImageOps.exif_transpose(im).convert("L")
+        if ImageStat.Stat(g).mean[0] < 110:       # dark theme: make it dark text on white
+            g = ImageOps.invert(g)
+        g = ImageOps.autocontrast(g, cutoff=1)
+        if g.width < 1400:
+            scale = min(2.0, 2400 / g.width)
+            g = g.resize((int(g.width * scale), int(g.height * scale)), PILImage.LANCZOS)
+        out = Path(path).with_name(f"enhanced_{int(time.time() * 1000)}.png")
+        for old in Path(path).parent.glob("enhanced_*.png"):
+            old.unlink(missing_ok=True)
+        g.save(out)
+        return str(out)
+    except Exception:
+        return None
+
+
 class ImportScreen(BaseScreen):
     title = "Add from receipt"
 
@@ -115,6 +140,7 @@ class ImportScreen(BaseScreen):
             self.image_path = None
             self._read_done("", problem, "")
         elif image_path:
+            self._first = None
             app().platform.read_text(image_path, self._read_done)
         else:
             self._read_done("", "", "")
@@ -124,8 +150,23 @@ class ImportScreen(BaseScreen):
             self.load(path, "")
 
     def _read_done(self, ocr_text: str, error: str = "", layout: str = "") -> None:
-        self.reading = False
         a = app()
+        first = getattr(self, "_first", None)
+        if first is None and self.image_path and not error:
+            # No amount found? Read a cleaned-up copy once more (dark-mode receipts,
+            # big thin digits) before asking the user.
+            if not parse_receipt("\n".join(t for t in (self.shared_text, ocr_text) if t), layout).usable:
+                second = enhanced_copy(self.image_path)
+                if second:
+                    self._first = (ocr_text, layout)
+                    a.platform.read_text(second, self._read_done)
+                    return
+        if first is not None:
+            self._first = None
+            ocr_text = "\n".join(t for t in (first[0], ocr_text) if t)
+            layout = "\n".join(t for t in (first[1], layout) if t)
+            error = ""          # the first read worked; a failed second read isn't an error
+        self.reading = False
         if error:
             # Keep the reason so the user can send it (Settings > Error log).
             a.crash_guard.record(f"Reading the receipt screenshot failed: {error}")

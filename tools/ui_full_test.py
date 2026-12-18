@@ -169,9 +169,20 @@ def step(name, delay=0.35):
 
 
 
+LAST_KIND = [""]
+# What the cleaned-up re-read finds (the dark receipt's big thin "₹1" becomes legible).
+ENHANCED_TEXT = {"darkgpay": "To RITHESH DEVIKA\n<1"}
+
+
 def fake_read_text(path, on_done):
     """ML Kit exists only on the phone: answer later (like ML Kit) with the receipt we drew."""
     kind = os.path.basename(path).split("__")[0]
+    if kind.startswith("enhanced_"):
+        # EMerger's cleaned-up second read of the receipt read just before.
+        text = ENHANCED_TEXT.get(LAST_KIND[0], "")
+        Clock.schedule_once(lambda dt: on_done(text, "", ""), 0.1)
+        return
+    LAST_KIND[0] = kind
     if kind == "broken":
         Clock.schedule_once(lambda dt: on_done("", "MlKitException: Waiting for the text model", ""), 0.1)
     else:
@@ -198,6 +209,16 @@ teastall@okaxis
 From: ASHA KUMAR (State Bank of India)
 asha@oksbi""",
     "blurry": "",
+    # Dark-mode Google Pay receipt where the first read misses the big thin "₹1".
+    "darkgpay": """To RITHESH DEVIKA
++91 ••••• •5923
+Completed
+17 Dec 2026, 8:42 pm
+City Union Bank 7471
+UPI transaction ID
+233400157004
+To: Ms DEVIKA L
+••••23-1@okaxis on Google Pay""",
     # Amount in an odd place with no ₹ sign: the user picks it from the numbers found.
     "noamount": """Payment done
 Juice Point
@@ -318,6 +339,20 @@ def _():
 @step("unreadable screenshot -> asks to fill in", 1.0)
 def _():
     share("blurry")
+
+
+@step("dark Google Pay receipt: amount missed on first read", 1.5)
+def _():
+    share("darkgpay")
+
+
+@step("second, cleaned-up read finds the amount")
+def _():
+    assert field_with_hint("Amount").text == "1.00", field_with_hint("Amount").text
+    assert field_with_hint("Paid to").text == "Rithesh Devika"
+    expect_text("UPI ref 233400157004")
+    assert not text_on_screen("23-1@okaxis"), "masked UPI ID used as the payee's ID"
+    tap("Cancel")
 
 
 @step("amount not found -> tap it from the numbers on the receipt", 1.0)

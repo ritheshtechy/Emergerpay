@@ -244,3 +244,62 @@ def test_amount_after_keyword():
     assert parse_receipt("Payment done\nJuice Point\nAmount paid 75 for order 12").amount == Decimal("75.00")
     assert parse_receipt("Total: 1,250.00\nTo Cafe").amount == Decimal("1250.00")
     assert parse_receipt("Debited from A/c XX4321\nSent to Cafe\n₹60").amount == Decimal("60.00")
+
+
+# ------------------------- a real Google Pay receipt (dark theme, amount ₹1)
+GPAY_DARK = """R
+To RITHESH DEVIKA
++91 ••••• •5923
+{amount}
+Pay again
+Completed
+17 Dec 2026, 8:42 pm
+City Union Bank 7471
+UPI transaction ID
+233400157004
+To: Ms DEVIKA L
+••••23-1@okaxis on Google Pay
+From: Mr Rithesh Prabakaran (City Union Bank)
+••••jr05@okaxis on Google Pay
+Google transaction ID
+CICAgIToOMj2Og
+POWERED BY UPI
+Google Pay"""
+
+
+def _gpay(amount_line):
+    return parse_receipt(GPAY_DARK.format(amount=amount_line))
+
+
+def test_real_gpay_receipt_details():
+    r = _gpay("₹1")
+    assert r.amount == Decimal("1.00")
+    assert r.payee_name == "Rithesh Devika"
+    assert r.payee_vpa == ""                       # masked UPI IDs are not taken as the payee's ID
+    assert r.upi_ref == "233400157004" and r.app == "Google Pay" and r.status == "success"
+    assert r.when == datetime(2026, 12, 17, 20, 42)
+
+
+def test_big_thin_one_read_as_a_letter():
+    for misread in ("₹I", "₹l", "₹|", "<1", "< 1", "₹ I"):
+        assert _gpay(misread).amount == Decimal("1.00"), misread
+    assert _gpay("₹1OO").amount == Decimal("100.00")
+    assert _gpay("Rs 2,5OO").amount == Decimal("2500.00")
+
+
+def test_amount_missing_offers_no_masked_or_bank_numbers():
+    r = _gpay("Pay again")                         # the recognizer skipped the amount entirely
+    for bad in ("5923", "7471", "91", "233400157004", "2026", "17"):
+        assert Decimal(bad) not in r.candidates and r.amount != Decimal(bad), bad
+
+
+def test_tesseract_output_from_the_real_screenshot():
+    # What Tesseract read from the user's screenshot, after EMerger's clean-up (inverted, enlarged).
+    text = "To RITHESH DEVIKA\n+91 eeeee +5923\n<1\n© Completed\n17 Dec 2026, 8:42pm\nGEA ity Union Bank 7471\n" \
+           "UPI transaction ID\n233400157004\nTo: Ms DEVIKA L\n++«23-1Bokaxis on Google Pay"
+    r = parse_receipt(text)
+    assert r.amount == Decimal("1.00") and r.payee_name == "Rithesh Devika" and r.upi_ref == "233400157004"
+
+
+def test_words_are_not_turned_into_amounts():
+    assert parse_receipt("Rs IOS app\nPaid to\nCafe\n₹45").amount == Decimal("45.00")

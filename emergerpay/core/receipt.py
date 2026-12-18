@@ -21,7 +21,30 @@ _AMOUNT = re.compile(r"(?:₹|\brs\.?|\binr\b|=)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})
 # A line that is just an amount, allowing OCR misreads of the big "₹" (F, Z, %, *, =, €, &, ?, R, t)
 # and a trailing tick/arrow.
 _AMOUNT_LINE = re.compile(
-    r"^\s*(?:₹|rs\.?|inr|[fFzZ%*=€&?Rt])?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:/-|[>✓✔.]|only)?\s*$", re.I)
+    r"^\s*(?:₹|rs\.?|inr|[fFzZ%*=€&?Rt<¥£])?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:/-|[>✓✔.]|only)?\s*$", re.I)
+
+# Big, thin amount digits are often read as letters: "₹1" -> "₹I", "₹l", "₹|"; "₹100" -> "₹1OO".
+# Only fixed when the line looks like a rupee amount (a ₹-like sign and nothing else).
+_RUPEE_LIKE = r"(?:₹|rs\.?|inr|[fFzZ%*=€&?Rt<¥£])"
+_LETTER_AMOUNT = re.compile(rf"^\s*({_RUPEE_LIKE})\s*([0-9IlO|oSB!,]{{1,10}}(?:\.[0-9IlOo|]{{1,2}})?)\s*$", re.I)
+_OCR_DIGITS = str.maketrans({"I": "1", "l": "1", "|": "1", "!": "1", "O": "0", "o": "0", "S": "5", "B": "8"})
+# Masked details on receipts: "••••23-1@okaxis", "+91 ••••• •5923", "XXXX4321".
+_MASK_CHARS = "•·*xX«»‧∙●"
+
+
+def _fix_ocr_amount(line: str) -> str:
+    """'₹I' -> '₹1', 'Rs 1OO' -> 'Rs 100' (only for lines that are just a rupee amount)."""
+    m = _LETTER_AMOUNT.match(line)
+    if not m:
+        return line
+    body = m.group(2)
+    if body[0] in "IlO|oSB!" and not any(ch.isdigit() for ch in body) and len(body) > 3:
+        return line                     # a word, not an amount
+    return f"{m.group(1)}{body.translate(_OCR_DIGITS)}"
+
+
+def _masked_line(line: str) -> bool:
+    return sum(ch in _MASK_CHARS for ch in line) >= 2 or bool(re.search(r"[xX]{3,}\d", line))
 _TIME = re.compile(r"\b\d{1,2}:\d{2}\b")
 _KEYWORD_AMOUNT = re.compile(
     r"\b(?:amount|amt|total|paid|sent|debited|transferred)\b(?:\s+(?:paid|sent|of|is|debited))?\s*[:\-]?\s*"
@@ -87,7 +110,7 @@ def _clean_lines(text: str) -> list[str]:
     for ln in (text or "").replace("\r", "\n").split("\n"):
         ln = " ".join(ln.split())
         if ln:
-            lines.append(ln)
+            lines.append(_fix_ocr_amount(ln))
     return lines
 
 
@@ -142,8 +165,8 @@ def _amount_from_layout(layout: str) -> Decimal | None:
         except ValueError:
             continue
         heights.append(h)
-        line = line.strip()
-        if not line or _TIME.search(line) or _TWELVE.search(line):
+        line = _fix_ocr_amount(line.strip())
+        if not line or _TIME.search(line) or _TWELVE.search(line) or _masked_line(line):
             continue
         m = _AMOUNT_LINE.match(line)
         if not m or len(m.group(1).replace(",", "").split(".")[0]) > 7:
@@ -208,6 +231,18 @@ def _looks_like_name(s: str) -> bool:
     return sum(ch.isalpha() for ch in s) >= 2
 
 
+def _vpa_in(text: str) -> str:
+    """A real UPI ID in the text; masked ones ("••••23-1@okaxis") don't count."""
+    for m in _VPA_ANY.finditer(text):
+        before = text[max(0, m.start() - 1):m.start()]
+        if before and (before in _MASK_CHARS or before in "+-."):
+            continue
+        if _masked_line(text[max(0, m.start() - 6):m.start()]):
+            continue
+        return m.group(0)
+    return ""
+
+
 def _find_payee(lines: list[str]) -> tuple[str, str]:
     name, vpa = "", ""
     from_zone = set()
@@ -225,13 +260,13 @@ def _find_payee(lines: list[str]) -> tuple[str, str]:
         elif _PAYEE_LABEL_ONLY.match(ln) and i + 1 < len(lines):
             cand = lines[i + 1]
             nxt = lines[i + 2] if i + 2 < len(lines) else ""
-            v = _VPA_ANY.search(nxt)
+            v = _vpa_in(nxt)
             if v and not vpa:
-                vpa = v.group(0)
+                vpa = v
         if cand:
-            v = _VPA_ANY.search(cand)
+            v = _vpa_in(cand)
             if v and not vpa:
-                vpa = v.group(0)
+                vpa = v
             cand = re.sub(r"\(.*?\)", "", _VPA_ANY.sub("", cand)).strip(" :-·,")
             cand = _AMOUNT.sub("", cand).strip(" :-·,")
             if _looks_like_name(cand) and not name:
@@ -243,9 +278,9 @@ def _find_payee(lines: list[str]) -> tuple[str, str]:
         for i, ln in enumerate(lines):
             if i in from_zone:
                 continue
-            v = _VPA_ANY.search(ln)
-            if v and VPA_RE.match(v.group(0)):
-                vpa = v.group(0)
+            v = _vpa_in(ln)
+            if v and VPA_RE.match(v):
+                vpa = v
                 if not name and i > 0 and _looks_like_name(lines[i - 1]):
                     name = lines[i - 1]
                 break
@@ -287,6 +322,10 @@ _NUM_TOKEN = re.compile(
 _DATE_WORDS = re.compile(rf"\b(?:{_MONTHS})[a-z]*\b|\d{{1,2}}[/\-.]\d{{1,2}}[/\-.]\d{{2,4}}", re.I)
 
 
+_NOT_AMOUNT_LINE = re.compile(r"\bbank\b|a/c|\baccount\b|\+91|\bmobile\b|\bphone\b|\bid\b|transaction|"
+                              r"\butr\b|\bref\b|@", re.I)
+
+
 def amount_candidates(text: str, layout: str = "") -> list[Decimal]:
     """Every number on the receipt that could be the amount, most likely first.
 
@@ -305,6 +344,8 @@ def amount_candidates(text: str, layout: str = "") -> list[Decimal]:
     for idx, ln in enumerate(lines):
         if _STATUS_CLOCK.match(ln) and idx < 3:
             continue
+        if _masked_line(ln) or _NOT_AMOUNT_LINE.search(ln):
+            continue                           # masked numbers, bank/account/phone/ID lines
         dated = bool(_DATE_WORDS.search(ln))
         for m in _NUM_TOKEN.finditer(ln):
             prefix, num = m.group(1), m.group(2)
