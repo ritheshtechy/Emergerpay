@@ -355,19 +355,37 @@ class Toast(Label):
     pass
 
 
+_toasts: list = []
+
+
 def toast(text: str, duration: float = 2.6) -> None:
+    """A short message at the bottom; several at once stack instead of overlapping."""
+    if any(w.text == text for w in _toasts):
+        return                      # already on screen
+    while len(_toasts) >= 2:        # at most two at once: drop the oldest
+        Window.remove_widget(_toasts.pop(0))
     t = Toast(text=text)
     t.texture_update()
     Window.add_widget(t)
+    _toasts.append(t)
 
     def place(*_):
-        t.center_x = Window.width / 2
-        t.y = dp(90)
+        y = dp(90)
+        for w in _toasts:
+            w.center_x = Window.width / 2
+            w.y = y
+            y += w.height + dp(8)
+
+    def remove(dt):
+        Window.remove_widget(t)
+        if t in _toasts:
+            _toasts.remove(t)
+            place()
 
     place()
     Clock.schedule_once(place, 0)
     Clock.schedule_once(lambda dt: Animation(opacity=0, d=0.3).start(t), duration)
-    Clock.schedule_once(lambda dt: Window.remove_widget(t), duration + 0.4)
+    Clock.schedule_once(remove, duration + 0.4)
 
 
 class SheetPanel(BoxLayout):

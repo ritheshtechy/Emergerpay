@@ -564,15 +564,15 @@ for i in range(2):
             shot("07_settings")
 
 
-@step("categories: add, move, hide, business")
+@step("categories: add, move, remove, restore, business")
 def _():
     tap("Manage categories")
     type_into("New category", "Pets")
     tap("Add")
     tap("Down")
     tap("Up")
-    tap("Hide")
-    tap("Show")
+    tap("Remove")
+    tap("Restore")
     tap("Personal")
     back()
     screen_is("settings")
@@ -664,6 +664,138 @@ def _():
 @step("back home", 0.6)
 def _():
     back()
+    screen_is("home")
+
+
+# ------------------------------------------------------- cash expense
+def sheet():
+    from emergerpay.ui.receipt_import import ReceiptSheet
+
+    s = [m for m in modals() if isinstance(m, ReceiptSheet)]
+    assert s, "expense popup did not open"
+    return s[0]
+
+
+def tap_remove(name):
+    """The Remove button on the row of category `name` (popup in edit mode)."""
+    for w in sheet().walk(restrict=True):
+        if getattr(w, "text", "") == "Remove" and any(getattr(c, "text", "") == name for c in w.parent.children):
+            w.dispatch("on_release")
+            return
+    raise AssertionError(f"no Remove button for {name!r}")
+
+
+@step("Cash expense button next to Add from receipt")
+def _():
+    screen_is("home")
+    assert find("Add from receipt") is not None
+    tap("Cash expense")
+    s = sheet()
+    assert s.cash
+    expect_text("Cash expense")
+    assert find("Show text read from the screenshot") is None
+
+
+@step("cash needs an amount, and a category or a reason")
+def _():
+    shot("10_cash")
+    n = payment_count()
+    tap("Save")
+    type_into("Amount", "40")
+    tap("Save")
+    assert payment_count() == n, "saved without a category or reason"
+    assert modals(), "popup closed"
+
+
+@step("cash expense saved with category and reason", 0.8)
+def _():
+    n = payment_count()
+    type_into("What was it for", "Tea and snacks")
+    tap("Food & Dining")
+    tap("Save")
+    assert payment_count() == n + 1
+    p = app.db.list_payments()[0]
+    assert p.upi_app == "Cash" and str(p.amount) == "40.00", (p.upi_app, p.amount)
+    note = app.db.get_expense(p.id).note
+    assert p.category_name == "Food & Dining" and note == "Tea and snacks", (p.category_name, note)
+
+
+@step("cash expense on home", 0.5)
+def _():
+    screen_is("home")
+    expect_text("Tea and snacks")
+    expect_text("Paid in cash")
+    shot("12_home_cash")
+
+
+@step("category edit: add a new category from the popup")
+def _():
+    tap("Cash expense")
+    tap("Edit")
+    expect_text("remove the ones you don't use")
+
+
+@step("category edit: type a new name and add it")
+def _():
+    shot("11_category_edit")
+    type_into("New category name", "Plants")
+    tap("Add")
+    assert app.db.find_category("Plants") is not None
+    assert sheet().selected == app.db.find_category("Plants").id, "new category not picked"
+    assert find("Plants") is not None, "new category chip missing"
+
+
+@step("category edit: duplicate name refused")
+def _():
+    tap("Edit")
+    type_into("New category name", "plants")
+    tap("Add")
+    assert len([c for c in app.db.list_categories() if c.name.lower() == "plants"]) == 1
+
+
+@step("category edit: remove categories")
+def _():
+    tap_remove("Plants")
+    tap_remove("Rent")
+    names = [c.name for c in app.db.list_categories()]
+    assert "Plants" not in names and "Rent" not in names, names
+    assert sheet().selected is None, "removed category still picked"
+    tap("Done")
+    assert find("Rent") is None and find("Plants") is None
+
+
+@step("removed category not offered for cash; past expenses keep theirs", 0.8)
+def _():
+    type_into("Amount", "120")
+    type_into("What was it for", "Dog food")
+    tap("Groceries")
+    tap("Save")
+    assert app.db.list_payments()[0].category_name == "Groceries"
+
+
+@step("adding a removed name again restores it")
+def _():
+    tap("Cash expense")
+    tap("+ New")
+    type_into("New category name", "Rent")
+    tap("Add")
+    assert "Rent" in [c.name for c in app.db.list_categories()]
+    tap("Cancel")
+
+
+@step("Settings category manager says Remove / Restore")
+def _():
+    tap("Settings")
+    tap("Manage categories", partial=True)
+    screen_is("categories")
+    assert find("Remove") is not None and find("Restore") is not None
+    assert find("Hide") is None
+    back()
+
+
+@step("back home after categories", 0.5)
+def _():
+    tap("Home") if not app.sm.current == "home" else None
     screen_is("home")
 
 

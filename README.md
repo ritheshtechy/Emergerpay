@@ -12,6 +12,12 @@ Pay in any UPI app, share the receipt to EMerger, and see where every rupee goes
 4. A **What was this expense?** popup shows the amount and who was paid, filled in and editable, plus the UPI ID, date and UPI reference.
 5. Pick a category, add a note if you like, and tap **Confirm**. The expense is saved with its receipt screenshot.
 
+**Paid in cash?** Tap **Cash expense** next to **Add from receipt**: enter the amount, what it was for and a category, then **Save**.
+
+**Your own categories.** In the expense popup tap **Edit** (or **+ New**) beside Category to add a category or remove ones you don't use. Removed categories stay on past expenses, and adding the same name again brings one back. The same is in **Settings → Manage categories** (Remove / Restore).
+
+**Reading screenshots.** The reader decodes the screenshot itself, puts see-through backgrounds on a solid colour, enlarges small images and, when no digits are found, reads a black-on-white copy again (dark mode). If nothing can be read, the reason and the image size go to **Settings → Error log**.
+
 Then use **History** (search and filters), **Insights** (monthly total, category breakdown, top payees, budgets with 80% and 100% alerts), **Payees**, and CSV/PDF **export**.
 
 EMerger never moves money and never asks for a UPI PIN or bank details. It has **no account and no login**: everything stays on the phone, and EMerger itself makes no network connections. (Google's ML Kit text reader may send anonymous usage statistics.)
@@ -34,7 +40,8 @@ android/emergerpay-helpers.aar  the built helpers (rebuild with android/helpers/
 emergerpay/
   core/                         plain Python, no UI (unit tested)
     receipt.py                  reads amount, payee, UPI ID, reference, date, status from receipt text
-    service.py                  record_receipt (dedupe by UPI reference), categories, refunds, deletes
+    service.py                  record_receipt (dedupe by UPI reference), record_cash, add/remove categories, refunds, deletes
+    image_prep.py               cleaned-up copy of a screenshot for a second read
     storage.py                  local-first SQLite ledger (User, Payee, Payment, Expense, Category, Budget)
     categories.py               16 default categories + merchant category code mapping
     insights.py                 monthly summary, category breakdown, top payees, budgets

@@ -279,6 +279,54 @@ class PaymentService:
                 self.db.set_receipt_path(p.id, saved)  # type: ignore[arg-type]
         return self._get(p.id)  # type: ignore[arg-type]
 
+    def record_cash(self, amount, category_id: int | None = None, reason: str = "",
+                    paid_to: str = "", when: datetime | None = None) -> Payment:
+        """Add money spent in cash: amount, what it was for (category + reason)."""
+        amt = parse_amount(amount)
+        paid_to = " ".join((paid_to or "").split())[:99]
+        key = f"cash:{paid_to.lower()}" if paid_to else "cash"
+        payee = self.db.upsert_payee(key, paid_to or "Cash")
+        p = self.db.create_payment(Payment(
+            id=None, payee_id=payee.id, amount=amt, tr_ref=new_tr_ref("CSH"),  # type: ignore[arg-type]
+            note="", upi_app="Cash", initiated_at=when or self.now(), status=PaymentStatus.PAID_VERIFIED,
+        ))
+        p.resolved_at = self.now()
+        p = self.db.update_payment(p)
+        reason = " ".join((reason or "").split())[:50]
+        if category_id is not None or reason:
+            self.categorize(p.id, category_id, note=reason)  # type: ignore[arg-type]
+        return self._get(p.id)  # type: ignore[arg-type]
+
+    # ------------------------------------------------------------ categories
+    CATEGORY_COLORS = ("#0f6b5c", "#2563eb", "#9333ea", "#db2777", "#ea580c", "#ca8a04", "#16a34a", "#0891b2")
+
+    def add_category(self, name: str) -> Category:
+        """Add a category; a removed one with the same name comes back instead."""
+        name = " ".join((name or "").split())
+        if not name:
+            raise ValueError("Type a name for the category")
+        if len(name) > 30:
+            raise ValueError("Keep the name under 30 characters")
+        old = self.db.find_category(name)
+        if old is not None:
+            if not old.is_hidden:
+                raise ValueError(f"'{old.name}' is already a category")
+            old.is_hidden = False
+            self.db.update_category(old)
+            return old
+        color = self.CATEGORY_COLORS[len(self.db.list_categories(include_hidden=True)) % len(self.CATEGORY_COLORS)]
+        return self.db.add_category(name, color=color)
+
+    def remove_category(self, category_id: int) -> None:
+        """Take a category off the list. Past expenses keep it; adding the name again restores it."""
+        cat = self.db.get_category(category_id)
+        if cat is None:
+            raise ValueError("That category no longer exists")
+        if len(self.db.list_categories()) <= 1:
+            raise ValueError("Keep at least one category")
+        cat.is_hidden = True
+        self.db.update_category(cat)
+
     def delete_expense(self, payment_id: int) -> None:
         """Remove an expense added by mistake, with its receipt screenshot."""
         import os

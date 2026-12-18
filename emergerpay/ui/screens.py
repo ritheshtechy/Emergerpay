@@ -73,6 +73,12 @@ def detached(w):
     return w
 
 
+def status_label(p) -> str:
+    if p.upi_app == "Cash" and p.status is PaymentStatus.PAID_VERIFIED:
+        return "Paid in cash"
+    return _(p.status.label) if p.status.label in ("Paid", "Failed", "Pending") else p.status.label
+
+
 def row(*widgets, height=None, spacing=dp(10)) -> BoxLayout:
     b = BoxLayout(spacing=spacing, size_hint_y=None, height=height or T.TAP)
     for w in widgets:
@@ -103,8 +109,14 @@ def payment_row(p, on_tap) -> PaymentRow:
         sub = f"{esc(cat.name) if cat else '[color=#b45309]' + _('Uncategorized') + '[/color]'} · {when}"
     else:
         sub = when
-    r = PaymentRow(name=p.payee_name or p.payee_vpa, subtitle=sub, amount=format_inr(p.amount),
-                   status_text=_(p.status.label) if p.status.label in ("Paid", "Failed", "Pending") else p.status.label,
+    name = p.payee_name or p.payee_vpa
+    if p.upi_app == "Cash":
+        # Cash: show what it was for ("Tea and snacks") rather than just "Cash".
+        exp = app().db.get_expense(p.id)
+        if exp and exp.note:
+            name = exp.note if p.payee_name == "Cash" else f"{exp.note} · {p.payee_name}"
+    r = PaymentRow(name=name, subtitle=sub, amount=format_inr(p.amount),
+                   status_text=status_label(p),
                    status_fg=fg, status_bg=bg, accent=cat.color if cat else T.MUTED,
                    struck=p.status in (PaymentStatus.FAILED, PaymentStatus.REFUNDED), payment_id=p.id)
     from kivy.utils import get_color_from_hex
@@ -273,10 +285,16 @@ class HomeScreen(BaseScreen):
         how.add_widget(txt("[b]Track every UPI payment[/b]", color=T.BRAND_DARK))
         how.add_widget(muted("1. Pay in Google Pay, PhonePe, Paytm or any UPI app.\n"
                              "2. On the success screen tap [b]Share[/b] and choose [b]EMerger[/b].\n"
-                             "3. Pick what the expense was and confirm.", color=T.BRAND_DARK))
+                             "3. Pick what the expense was and confirm.\n"
+                             "Paid in cash? Tap [b]Cash expense[/b].", color=T.BRAND_DARK))
+        buttons = BoxLayout(size_hint_y=None, height=T.TAP, spacing=dp(10))
         add = AppButton(text="Add from receipt")   # standard (medium) button size
         add.bind(on_release=lambda *_: a.open_import())
-        how.add_widget(add)
+        cash = secondary(text="Cash expense")
+        cash.bind(on_release=lambda *_: a.open_cash())
+        buttons.add_widget(add)
+        buttons.add_widget(cash)
+        how.add_widget(buttons)
         b.add_widget(how)
 
         summary = monthly_summary(a.db, month_key(a.svc.now()))
@@ -499,7 +517,7 @@ class DetailScreen(BaseScreen):
         fg, bg = status_colors(p.status)
         card = Card()
         card.add_widget(txt(f"[b]{format_inr(p.amount)}[/b]", size=T.FONT_XL))
-        card.add_widget(Badge(text=p.status.label, fg=fg, bg=bg))
+        card.add_widget(Badge(text=status_label(p), fg=fg, bg=bg))
         card.add_widget(txt(f"[b]{esc(p.payee_name or payee_label(p))}[/b]"))
         vpa = p.payee_vpa if not p.payee_vpa.startswith("receipt:") else ""
         if vpa:
@@ -654,7 +672,7 @@ class InsightsScreen(BaseScreen):
 
 # ============================================================== categories
 class CategoriesScreen(BaseScreen):
-    """FR-19: create, rename, reorder, hide; personal or business."""
+    """Add, rename, reorder, remove (and restore) categories; personal or business."""
 
     title = "Categories"
 
@@ -679,7 +697,7 @@ class CategoriesScreen(BaseScreen):
             for label, fn in (
                 ("Up", lambda cat=c, idx=i: self.move(cats, idx, -1)),
                 ("Down", lambda cat=c, idx=i: self.move(cats, idx, 1)),
-                ("Show" if c.is_hidden else "Hide", lambda cat=c: self.toggle(cat, "is_hidden")),
+                ("Restore" if c.is_hidden else "Remove", lambda cat=c: self.toggle(cat, "is_hidden")),
                 ("Business" if c.business else "Personal", lambda cat=c: self.toggle(cat, "business")),
             ):
                 btn = secondary(text=label, height=dp(40), font_size=T.FONT_SM)
@@ -692,7 +710,7 @@ class CategoriesScreen(BaseScreen):
 
     def add(self):
         try:
-            app().db.add_category(self.new_name.text)
+            app().svc.add_category(self.new_name.text)
         except ValueError as e:
             toast(str(e))
             return

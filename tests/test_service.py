@@ -135,3 +135,46 @@ def test_search_and_filters(svc, db, clock):
     assert len(db.list_payments(min_amount=Decimal("100"))) == 1
     assert len(db.list_payments(category_id=db.find_category("Food & Dining").id)) == 1
     assert len(db.list_payments(statuses=[S.PAID_UNVERIFIED])) == 2
+
+
+# ------------------------------------------------------------ cash + categories
+def test_cash_expense_saved_with_category_and_reason(svc, db):
+    food = db.find_category("Food & Dining")
+    p = svc.record_cash("40", food.id, reason="  Tea   and snacks ")
+    assert p.status is S.PAID_VERIFIED and p.upi_app == "Cash" and p.amount == Decimal("40.00")
+    assert p.payee_name == "Cash" and p.category_id == food.id
+    assert db.get_expense(p.id).note == "Tea and snacks"
+    q = svc.record_cash("15", None, reason="Auto fare", paid_to="Ravi")
+    assert q.payee_name == "Ravi" and q.id != p.id
+
+
+def test_cash_expense_needs_a_valid_amount(svc):
+    with pytest.raises(ValueError):
+        svc.record_cash("", None)
+    with pytest.raises(ValueError):
+        svc.record_cash("-5", None)
+
+
+def test_add_remove_restore_category(svc, db):
+    cat = svc.add_category("  Pet   care ")
+    assert cat.name == "Pet care" and cat in db.list_categories()
+    with pytest.raises(ValueError):
+        svc.add_category("pet CARE")          # already there
+    with pytest.raises(ValueError):
+        svc.add_category("   ")
+    with pytest.raises(ValueError):
+        svc.add_category("x" * 31)
+    p = svc.record_cash("99", cat.id)
+    svc.remove_category(cat.id)
+    assert cat.id not in [c.id for c in db.list_categories()]
+    assert svc._get(p.id).category_name == "Pet care"     # past expense keeps it
+    back = svc.add_category("Pet care")                   # same name: restored, not duplicated
+    assert back.id == cat.id and cat.id in [c.id for c in db.list_categories()]
+
+
+def test_cannot_remove_the_last_category(svc, db):
+    cats = db.list_categories()
+    for c in cats[:-1]:
+        svc.remove_category(c.id)
+    with pytest.raises(ValueError):
+        svc.remove_category(cats[-1].id)

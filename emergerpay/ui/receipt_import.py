@@ -13,12 +13,14 @@ from pathlib import Path
 from kivy.clock import Clock
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.label import Label
 from kivy.uix.image import Image
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.stacklayout import StackLayout
 from kivy.utils import escape_markup as esc
 from kivy.utils import get_color_from_hex
 
+from ..core.image_prep import enhanced_copy
 from ..core.receipt import ReceiptData, parse_receipt
 from ..core.service import DuplicateReceipt
 from ..core.upi import format_inr, parse_amount
@@ -65,31 +67,6 @@ def image_problem(path: str) -> str:
         return ""
     except Exception:
         return "This file isn't an image EMerger can read."
-
-
-def enhanced_copy(path: str) -> str | None:
-    """A copy that's easier to read: grayscale, dark mode inverted, contrast boosted, enlarged."""
-    try:
-        from PIL import Image as PILImage, ImageOps, ImageStat
-
-        from ..core.service import MAX_IMAGE_PIXELS
-
-        PILImage.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-        with PILImage.open(path) as im:
-            g = ImageOps.exif_transpose(im).convert("L")
-        if ImageStat.Stat(g).mean[0] < 110:       # dark theme: make it dark text on white
-            g = ImageOps.invert(g)
-        g = ImageOps.autocontrast(g, cutoff=1)
-        if g.width < 1400:
-            scale = min(2.0, 2400 / g.width)
-            g = g.resize((int(g.width * scale), int(g.height * scale)), PILImage.LANCZOS)
-        out = Path(path).with_name(f"enhanced_{int(time.time() * 1000)}.png")
-        for old in Path(path).parent.glob("enhanced_*.png"):
-            old.unlink(missing_ok=True)
-        g.save(out)
-        return str(out)
-    except Exception:
-        return None
 
 
 class ImportScreen(BaseScreen):
@@ -152,27 +129,26 @@ class ImportScreen(BaseScreen):
     def _read_done(self, ocr_text: str, error: str = "", layout: str = "") -> None:
         a = app()
         first = getattr(self, "_first", None)
-        if first is None and self.image_path and not error:
+        if first is None and self.image_path:
             # No amount found? Read a cleaned-up copy once more (dark-mode receipts,
             # big thin digits) before asking the user.
             if not parse_receipt("\n".join(t for t in (self.shared_text, ocr_text) if t), layout).usable:
                 second = enhanced_copy(self.image_path)
                 if second:
-                    self._first = (ocr_text, layout)
+                    self._first = (ocr_text, layout, error)
                     a.platform.read_text(second, self._read_done)
                     return
         if first is not None:
             self._first = None
+            error = error or first[2]
             ocr_text = "\n".join(t for t in (first[0], ocr_text) if t)
             layout = "\n".join(t for t in (first[1], layout) if t)
-            error = ""          # the first read worked; a failed second read isn't an error
         self.reading = False
-        if error:
-            # Keep the reason so the user can send it (Settings > Error log).
-            a.crash_guard.record(f"Reading the receipt screenshot failed: {error}")
         text = "\n".join(t for t in (self.shared_text, ocr_text) if t)
         data = parse_receipt(text, layout)
         if error and not data.usable:
+            # Keep the reason so the user can send it (Settings > Error log).
+            a.crash_guard.record(f"Reading the receipt screenshot failed: {error}")
             data.notes.append("Couldn't read this screenshot. Please enter the amount and who you paid.")
         if hasattr(self, "status"):
             self.status.text = "" if data.usable else \
@@ -193,29 +169,30 @@ class ImportScreen(BaseScreen):
 
 
 class ReceiptSheet(BottomSheet):
-    """'What was this expense?' popup: check the details, pick a category, confirm."""
+    """'What was this expense?' popup: check the details, pick a category, confirm.
 
-    def __init__(self, data: ReceiptData, image_path: str | None = None, **kw):
+    cash=True: the same popup for money spent in cash (amount, what for, category).
+    """
+
+    def __init__(self, data: ReceiptData, image_path: str | None = None, cash: bool = False, **kw):
         super().__init__(auto_dismiss=False, **kw)
         a = app()
         self.data = data
         self.image_path = image_path
-        sugg = a.svc.receipt_suggestion(data.payee_name, data.payee_vpa)
-        cats = a.db.list_categories()
-        usage = a.db.category_usage()
-        ranked = sorted(cats, key=lambda c: (-usage.get(c.id, 0), c.sort_order))
-        self.top_cats = ranked[:6]
-        if sugg and sugg not in self.top_cats:
-            self.top_cats = [sugg] + self.top_cats[:5]
-        self.more_cats = [c for c in cats if c not in self.top_cats]
+        self.cash = cash
+        sugg = None if cash else a.svc.receipt_suggestion(data.payee_name, data.payee_vpa)
         self.selected = sugg.id if sugg else None
+        self._load_cats(sugg)
         self.show_more = False
         self.show_raw = False
+        self.editing = False
+        self.new_cat = field(_("New category name"), max_len=30)
 
         self.amount = field("Amount (₹)", text=f"{data.amount:.2f}" if data.amount else "",
                             input_filter="float", input_type="number")
-        self.payee = field("Paid to", text=data.payee_name or data.payee_vpa, max_len=60)
-        self.note = field(_("Note (optional)"), max_len=50)
+        self.payee = field("Paid to (optional)" if cash else "Paid to",
+                           text=data.payee_name or data.payee_vpa, max_len=60)
+        self.note = field("What was it for? e.g. Tea, Auto fare" if cash else _("Note (optional)"), max_len=50)
 
         self.box = BoxLayout(orientation="vertical", padding=[dp(18), dp(18), dp(18), dp(12)], spacing=dp(10),
                              size_hint_y=None)
@@ -226,12 +203,28 @@ class ReceiptSheet(BottomSheet):
         self.add_widget(sv)
         self.render()
 
+    def _load_cats(self, sugg=None):
+        a = app()
+        cats = a.db.list_categories()
+        usage = a.db.category_usage()
+        ranked = sorted(cats, key=lambda c: (-usage.get(c.id, 0), c.sort_order))
+        chosen = next((c for c in cats if c.id == self.selected), None)
+        self.top_cats = ranked[:6]
+        if chosen and chosen not in self.top_cats:
+            self.top_cats = [chosen] + self.top_cats[:5]
+        self.more_cats = [c for c in cats if c not in self.top_cats]
+        if self.selected is not None and chosen is None:
+            self.selected = None          # it was removed
+
     def render(self):
         from .screens import detached
 
         d = self.data
         b = self.box
         b.clear_widgets()
+        if self.cash:
+            self._render_cash(b, detached)
+            return
         b.add_widget(txt("[b]What was this expense?[/b]", size=T.FONT_LG))
         for n in d.notes:
             b.add_widget(muted(esc(n), color=T.DANGER))
@@ -271,7 +264,50 @@ class ReceiptSheet(BottomSheet):
             if self.show_raw:
                 b.add_widget(muted(esc(d.raw_text.strip()[:1500])))
 
-        b.add_widget(txt("[b]Category[/b]"))
+        self._render_categories(b)
+        b.add_widget(detached(self.note))
+        self._render_buttons(b)
+
+    def _render_cash(self, b, detached):
+        b.add_widget(txt("[b]Cash expense[/b]", size=T.FONT_LG))
+        b.add_widget(muted("Amount spent"))
+        b.add_widget(detached(self.amount))
+        b.add_widget(muted("Reason"))
+        b.add_widget(detached(self.note))
+        self._render_categories(b)
+        b.add_widget(detached(self.payee))
+        self._render_buttons(b)
+
+    def _render_categories(self, b):
+        from .screens import detached
+
+        head = BoxLayout(size_hint_y=None, height=dp(36))
+        head.add_widget(txt("[b]Category[/b]"))
+        edit = AppButton(text="Done" if self.editing else "Edit", bg=(0, 0, 0, 0), fg=T.BRAND,
+                         font_size=T.FONT_SM, height=dp(36), size_hint_x=None, width=dp(80))
+        edit.bind(on_release=lambda *_: self._toggle_edit())
+        head.add_widget(edit)
+        b.add_widget(head)
+        if self.editing:
+            b.add_widget(muted("Add your own, or remove the ones you don't use. "
+                               "Past expenses keep their category."))
+            add_row = BoxLayout(size_hint_y=None, height=T.TAP, spacing=dp(8))
+            add_row.add_widget(detached(self.new_cat))
+            add = AppButton(text="Add", size_hint_x=None, width=dp(80))
+            add.bind(on_release=lambda *_: self._add_cat())
+            add_row.add_widget(add)
+            b.add_widget(add_row)
+            for c in self.top_cats + self.more_cats:
+                row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+                name = Label(text=c.name, color=T.INK, font_size=T.FONT, halign="left", valign="middle")
+                name.bind(size=lambda w, sz: setattr(w, "text_size", sz))
+                row.add_widget(name)
+                rm = AppButton(text="Remove", bg=(0, 0, 0, 0), fg=T.DANGER, font_size=T.FONT_SM,
+                               height=dp(44), size_hint_x=None, width=dp(96))
+                rm.bind(on_release=lambda _b, cat=c: self._remove_cat(cat))
+                row.add_widget(rm)
+                b.add_widget(row)
+            return
         stack = StackLayout(size_hint_y=None, spacing=dp(8))
         stack.bind(minimum_height=stack.setter("height"))
         for c in self.top_cats + (self.more_cats if self.show_more else []):
@@ -283,17 +319,47 @@ class ReceiptSheet(BottomSheet):
             more = Chip(text=_("More") + " ...", accent=T.MUTED)
             more.bind(on_release=lambda *_: self._more())
             stack.add_widget(more)
+        new = Chip(text="+ New", accent=T.BRAND)
+        new.bind(on_release=lambda *_: self._toggle_edit())
+        stack.add_widget(new)
         b.add_widget(stack)
-        b.add_widget(detached(self.note))
 
+    def _render_buttons(self, b):
         btns = BoxLayout(size_hint_y=None, height=T.TAP, spacing=dp(10))
         cancel = secondary(text="Cancel")
         cancel.bind(on_release=lambda *_: self.dismiss())
-        ok = AppButton(text="Confirm")
+        ok = AppButton(text="Save" if self.cash else "Confirm")
         ok.bind(on_release=lambda *_: self.confirm())
         btns.add_widget(cancel)
         btns.add_widget(ok)
         b.add_widget(btns)
+
+    def _toggle_edit(self):
+        self.editing = not self.editing
+        self.render()
+
+    def _add_cat(self):
+        try:
+            cat = app().svc.add_category(self.new_cat.text)
+        except ValueError as e:
+            toast(str(e))
+            return
+        self.new_cat.text = ""
+        self.selected = cat.id
+        self.editing = False
+        self._load_cats()
+        self.render()
+        toast(f"Added '{cat.name}'")
+
+    def _remove_cat(self, cat):
+        try:
+            app().svc.remove_category(cat.id)
+        except ValueError as e:
+            toast(str(e))
+            return
+        self._load_cats()
+        self.render()
+        toast(f"Removed '{cat.name}'")
 
     def _pick(self, chip):
         self.selected = chip.value if chip.state == "down" else None
@@ -319,6 +385,9 @@ class ReceiptSheet(BottomSheet):
         except ValueError as e:
             toast(str(e))
             return
+        if self.cash:
+            self._confirm_cash(amount)
+            return
         name = self.payee.text.strip()
         vpa = self.data.payee_vpa
         if name == vpa:
@@ -340,4 +409,20 @@ class ReceiptSheet(BottomSheet):
         a.after_categorized(p.id, p.category_id, quiet=True)
         cat = f" as {p.category_name}" if p.category_name else ""
         toast(f"Added {format_inr(p.amount)} to {p.payee_name or p.payee_vpa}{cat}")
+        Clock.schedule_once(lambda dt: a.go("home", root=True), 0.1)
+
+    def _confirm_cash(self, amount):
+        a = app()
+        if self.selected is None and not self.note.text.strip():
+            toast("Pick a category or type what it was for")
+            return
+        try:
+            p = a.svc.record_cash(amount, self.selected, reason=self.note.text, paid_to=self.payee.text)
+        except ValueError as e:
+            toast(str(e))
+            return
+        self.dismiss()
+        a.after_categorized(p.id, p.category_id, quiet=True)
+        cat = f" for {p.category_name}" if p.category_name else ""
+        toast(f"Added cash {format_inr(p.amount)}{cat}")
         Clock.schedule_once(lambda dt: a.go("home", root=True), 0.1)

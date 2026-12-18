@@ -108,6 +108,26 @@ class Flow:
     payment_id: int | None = None
 
 
+class LazyScreenManager(ScreenManager):
+    """Creates each screen the first time it's needed instead of all at start."""
+
+    def __init__(self, factories: dict, **kw):
+        self._factories = dict(factories)
+        super().__init__(**kw)
+
+    def _ensure(self, name):
+        cls = self._factories.pop(name, None)
+        if cls is not None:
+            self.add_widget(cls(name=name))
+
+    def get_screen(self, name):
+        self._ensure(name)
+        return super().get_screen(name)
+
+    def has_screen(self, name):
+        return name in self._factories or super().has_screen(name)
+
+
 class EMergerPayApp(App):
     title = APP_NAME
 
@@ -136,22 +156,20 @@ class EMergerPayApp(App):
         self._before_lock: str | None = None
         self._pending_share = None   # a receipt shared while the app was locked
         self._paused_at: float | None = None
-        self.compromised_warning = self.platform.is_device_compromised()
+        self.compromised_warning = False     # checked just after start (_after_start)
 
-        self.sm = ScreenManager(transition=SlideTransition(duration=0.18))
-        for cls, name in (
-            (LockScreen, "lock"), (HomeScreen, "home"), (StatusCheckScreen, "status_check"),
-            (ResultScreen, "result"), (HistoryScreen, "history"), (DetailScreen, "detail"),
-            (InsightsScreen, "insights"), (CategoriesScreen, "categories"), (BudgetsScreen, "budgets"),
-            (PayeesScreen, "payees"), (SettingsScreen, "settings"), (ImportScreen, "import"),
-        ):
-            self.sm.add_widget(cls(name=name))
+        # Screens are built the first time they're opened, so the app opens fast.
+        self.sm = LazyScreenManager({
+            "lock": LockScreen, "home": HomeScreen, "status_check": StatusCheckScreen,
+            "result": ResultScreen, "history": HistoryScreen, "detail": DetailScreen,
+            "insights": InsightsScreen, "categories": CategoriesScreen, "budgets": BudgetsScreen,
+            "payees": PayeesScreen, "settings": SettingsScreen, "import": ImportScreen,
+        }, transition=SlideTransition(duration=0.18))
         Window.bind(on_keyboard=self._on_key)
         return self.sm
 
     def on_start(self):
         self.platform.set_secure_screen(self.db.get_setting("secure_screen", "1") == "1")
-        self.platform.request_notifications()
         self.platform.set_share_handler(self.import_shared)
         shared = self.platform.take_shared()
         if shared is not None:
@@ -160,6 +178,15 @@ class EMergerPayApp(App):
             self.show_lock()
         else:
             self.enter_home()
+        # Not needed for the first screen: after it's on show.
+        Clock.schedule_once(lambda dt: self._after_start(), 0.6)
+
+    def _after_start(self) -> None:
+        self.platform.request_notifications()
+        if self.platform.is_device_compromised():
+            self.compromised_warning = True
+            if self.sm.current == "home":
+                self.sm.get_screen("home").refresh()
 
     # ------------------------------------------------------------ navigation
     def go(self, name: str, root: bool = False, direction: str = "left") -> None:
@@ -250,6 +277,14 @@ class EMergerPayApp(App):
         scr = self.sm.get_screen("import")
         self.go("import", root=True)
         scr.load(item.image_path, item.text)
+
+    def open_cash(self) -> None:
+        """'Cash expense' popup: amount, what it was for, category."""
+        from ..core.receipt import ReceiptData
+        from .receipt_import import ReceiptSheet
+
+        if not self.locked:
+            ReceiptSheet(ReceiptData(), cash=True).open()
 
     def open_import(self) -> None:
         scr = self.sm.get_screen("import")
