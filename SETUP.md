@@ -74,7 +74,7 @@ The first build downloads the Android tools and takes 30–60 minutes; later bui
 Result: **`bin/EMerger.apk`**, signed with your key. The script prints the key's SHA-256 fingerprint:
 write it down. It must be the same for every release.
 
-> **Moving from the test builds:** the test APKs shared so far (0.5–0.8) were signed with a temporary
+> **Moving from the test builds:** the test APKs shared so far (0.5–0.8, numbered higher than 0.0.1) were signed with a temporary
 > test key. Phones that have one must **export their data, uninstall, and install the signed version
 > once**. From then on, updates install over the top and keep the data.
 
@@ -83,7 +83,7 @@ write it down. It must be the same for every release.
 ## 4. Publish the APK (GitHub Releases)
 
 1. GitHub → repository → **Releases** → **Draft a new release**.
-2. **Choose a tag**: `v1.0.0` (the version number) → **Create new tag**. Title: `EMerger 1.0.0`.
+2. **Choose a tag**: `v0.0.1` (the version number) → **Create new tag**. Title: `EMerger 0.0.1`.
 3. Attach `bin/EMerger.apk`. **The file name must be exactly `EMerger.apk`.**
 4. Write what's new → **Publish release**.
 
@@ -125,11 +125,11 @@ links must be https.
 
 ## Everyday: release an update
 
-1. Raise the version in **both** `emergerpay/__init__.py` and `buildozer.spec` (e.g. `1.0.0` → `1.0.1`).
+1. Raise the version in **both** `emergerpay/__init__.py` and `buildozer.spec` (e.g. `0.0.1` → `0.0.2`).
 2. Build: `tools/build_release.sh` (step 3) → `bin/EMerger.apk`.
-3. Publish a GitHub release `v1.0.1` with `EMerger.apk` attached (step 4).
+3. Publish a GitHub release `v0.0.2` with `EMerger.apk` attached (step 4).
 4. Supabase → **Table Editor** → **app_release** → set:
-   - **latest_version**: `1.0.1`
+   - **latest_version**: `0.0.2`
    - **notes**: what's new (shown in the app and on the website)
    - **size_mb**: the APK size
    - **apk_url**: keep the `…/releases/latest/download/EMerger.apk` link
