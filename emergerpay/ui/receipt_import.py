@@ -130,19 +130,22 @@ class ImportScreen(BaseScreen):
         a = app()
         first = getattr(self, "_first", None)
         if first is None and self.image_path:
-            # No amount found? Read a cleaned-up copy once more (dark-mode receipts,
-            # big thin digits) before asking the user.
-            if not parse_receipt("\n".join(t for t in (self.shared_text, ocr_text) if t), layout).usable:
+            # No amount, or no believable time (small text)? Read a cleaned-up, enlarged
+            # copy once more (dark-mode receipts, thin digits, tiny time) before asking the user.
+            seen = parse_receipt("\n".join(t for t in (self.shared_text, ocr_text) if t), layout)
+            if not seen.usable or not seen.time_read:
                 second = enhanced_copy(self.image_path)
                 if second:
-                    self._first = (ocr_text, layout, error)
+                    self._first = (ocr_text, layout, error, seen.usable)
                     a.platform.read_text(second, self._read_done)
                     return
         if first is not None:
             self._first = None
             error = error or first[2]
             ocr_text = "\n".join(t for t in (first[0], ocr_text) if t)
-            layout = "\n".join(t for t in (first[1], layout) if t)
+            # The second copy is enlarged, so its text looks taller: if the first read already
+            # had the amount, keep its sizes (the second read only adds the time).
+            layout = first[1] if first[3] else "\n".join(t for t in (first[1], layout) if t)
         self.reading = False
         text = "\n".join(t for t in (self.shared_text, ocr_text) if t)
         data = parse_receipt(text, layout)
