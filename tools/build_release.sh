@@ -86,7 +86,7 @@ ensure_sdk() {
 
 # Gradle's packaging step sometimes fails once and works on the next try.
 ok=""
-for try in 1 2 3; do
+for try in 1 2 3 4 5; do
   patch_p4a
   ensure_sdk
   if buildozer android release < <(yes) > "bin/release-build.log" 2>&1; then ok=1; break; fi
