@@ -63,6 +63,8 @@ if old in s:
 PY
 }
 
+mkdir -p bin      # not in git: missing on a fresh copy
+
 # Gradle's packaging step sometimes fails once and works on the next try.
 ok=""
 for try in 1 2 3; do
