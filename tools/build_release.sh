@@ -78,6 +78,14 @@ PY
 
 mkdir -p bin      # not in git: missing on a fresh copy
 
+# The opening screen shows the version: redraw it for this one.
+PY="${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/}python3"
+if "$PY" -c "import PIL" 2>/dev/null; then
+  "$PY" tools/make_presplash.py
+else
+  echo "warning: Pillow missing (run tools/setup_build_machine.sh): the opening screen may show an old version" >&2
+fi
+
 # Install exactly the SDK parts this app is built with. Left to itself, buildozer picks
 # the newest build tools (sometimes a preview that doesn't install) and then fails with
 # "Aidl not found". Runs once the SDK has been downloaded (after the first try on a new machine).

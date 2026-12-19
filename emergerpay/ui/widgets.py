@@ -19,12 +19,16 @@ from kivy.uix.modalview import ModalView
 from kivy.uix.popup import Popup
 from kivy.uix.widget import Widget
 
+from .kit import IconTile
 from . import theme as T
 from .keys import keypad_append
+
+_KV_CLASSES = (IconTile,)   # used by name in the rules below
 
 Builder.load_string(r"""
 #:import T emergerpay.ui.theme
 #:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
 #:import Window kivy.core.window.Window
 
 <Txt@Label>:
@@ -57,11 +61,11 @@ Builder.load_string(r"""
         RoundedRectangle:
             pos: self.pos
             size: self.size
-            radius: [T.RADIUS]
+            radius: [T.CARD_RADIUS]
         Color:
             rgba: self.border
         Line:
-            rounded_rectangle: (self.x, self.y, self.width, self.height, T.RADIUS)
+            rounded_rectangle: (self.x, self.y, self.width, self.height, T.CARD_RADIUS)
             width: 1
 
 <AppButton>:
@@ -172,38 +176,42 @@ Builder.load_string(r"""
 
 <PaymentRow>:
     size_hint_y: None
-    height: dp(68)
-    padding: dp(12), dp(8)
+    height: dp(66)
+    padding: dp(14), dp(10)
     spacing: dp(12)
     canvas.before:
         Color:
-            rgba: (0.93, 0.95, 0.97, 1) if self.state == 'down' else T.WHITE
+            rgba: T.TINT if self.state == 'down' else (0, 0, 0, 0)
         Rectangle:
             pos: self.pos
             size: self.size
         Color:
-            rgba: T.LINE
+            rgba: T.DIVIDER if root.divider else (0, 0, 0, 0)
         Line:
-            points: [self.x + dp(66), self.y, self.right, self.y]
-    Avatar:
-        text: root.name
-        bg: root.accent
-        pos_hint: {'center_y': .5}
+            points: [self.x + dp(14), self.top, self.right - dp(14), self.top]
+    AnchorLayout:
+        size_hint_x: None
+        width: dp(42)
+        IconTile:
+            name: root.icon_name
+            color: root.accent
     BoxLayout:
         orientation: 'vertical'
         Label:
             text: root.name
             color: T.INK
-            font_size: T.FONT
+            bold: True
+            font_size: sp(14.5)
             text_size: self.size
             halign: 'left'
             valign: 'bottom'
             shorten: True
             shorten_from: 'right'
+            markup: True
         Label:
             text: root.subtitle
-            color: T.MUTED
-            font_size: T.FONT_SM
+            color: T.INK2
+            font_size: sp(12)
             text_size: self.size
             halign: 'left'
             valign: 'top'
@@ -212,23 +220,25 @@ Builder.load_string(r"""
     BoxLayout:
         orientation: 'vertical'
         size_hint_x: None
-        width: dp(110)
+        width: dp(118)
         Label:
             text: root.amount
-            color: T.INK if not root.struck else T.MUTED
+            color: T.INK if not root.struck else T.INK3
             bold: True
             strikethrough: root.struck
-            font_size: T.FONT
+            font_size: sp(14.5)
             text_size: self.size
             halign: 'right'
             valign: 'bottom'
-        AnchorLayout:
-            anchor_x: 'right'
-            anchor_y: 'top'
-            Badge:
-                text: root.status_text
-                fg: root.status_fg
-                bg: root.status_bg
+        Label:
+            text: root.status_text
+            color: root.status_fg
+            bold: True
+            markup: True
+            font_size: sp(11)
+            text_size: self.size
+            halign: 'right'
+            valign: 'top'
 
 <KeyButton>:
     font_size: dp(26)
@@ -262,7 +272,7 @@ Builder.load_string(r"""
     pos_hint: {'bottom': 1, 'x': 0}
     background: ''
     background_color: 0, 0, 0, 0
-    overlay_color: 0, 0, 0, 0.45
+    overlay_color: 0.027, 0.125, 0.106, 0.5
 
 # The white sheet is drawn by this child panel: a ModalView paints its dimming
 # overlay after its own canvas.before, which greyed out the whole sheet.
@@ -273,7 +283,7 @@ Builder.load_string(r"""
         RoundedRectangle:
             pos: self.pos
             size: self.size
-            radius: [dp(22), dp(22), 0, 0]
+            radius: [T.SHEET_RADIUS, T.SHEET_RADIUS, 0, 0]
 """)
 
 
@@ -289,7 +299,18 @@ class AppButton(ButtonBehavior, Label):
 
 
 def secondary(**kw) -> AppButton:
-    return AppButton(bg=T.WHITE, fg=T.BRAND, border=T.BRAND, **kw)
+    """White button with the soft outline (Cancel, Later...)."""
+    return AppButton(bg=T.WHITE, fg=T.DEEP, border=T.LINE, **kw)
+
+
+def tonal(**kw) -> AppButton:
+    """Soft green button (Add category...)."""
+    return AppButton(bg=T.MIST, fg=T.DEEP, **kw)
+
+
+def danger_button(**kw) -> AppButton:
+    """White button with red text (Delete)."""
+    return AppButton(bg=T.WHITE, fg=T.DANGER, border=T.DANGER_LINE, **kw)
 
 
 class Chip(ToggleButtonBehavior, Label):
@@ -317,10 +338,12 @@ class PaymentRow(ButtonBehavior, BoxLayout):
     subtitle = StringProperty("")
     amount = StringProperty("")
     status_text = StringProperty("")
-    status_fg = ColorProperty(T.INK)
-    status_bg = ColorProperty(T.LINE)
-    accent = ColorProperty(T.BRAND)
+    status_fg = ColorProperty(T.OK)
+    status_bg = ColorProperty((0, 0, 0, 0))
+    accent = ColorProperty(T.EMERALD)
+    icon_name = StringProperty("tag")
     struck = BooleanProperty(False)
+    divider = BooleanProperty(False)
     payment_id = NumericProperty(0)
 
 

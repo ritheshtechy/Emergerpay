@@ -13,7 +13,7 @@ requirements = python3,kivy==2.3.1,pillow,plyer,pyjnius,android,certifi
 
 icon.filename = %(source.dir)s/emergerpay/assets/icon.png
 presplash.filename = %(source.dir)s/emergerpay/assets/presplash.png
-android.presplash_color = #0f6b5c
+android.presplash_color = #062B25
 orientation = portrait
 fullscreen = 0
 

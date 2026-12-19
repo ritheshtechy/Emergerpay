@@ -2,29 +2,29 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 
 from kivy.app import App
 from kivy.clock import Clock
-from kivy.metrics import dp
+from kivy.metrics import dp, sp
+from kivy.properties import StringProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
 from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.stacklayout import StackLayout
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 from kivy.utils import escape_markup as esc
 
-from ..core.insights import month_key, monthly_summary, shift_month
+from ..core.insights import month_key
 from ..core.models import PaymentStatus
 from ..core.upi import format_inr, parse_amount
 from ..core.upi_apps import app_name
 from . import theme as T
 from .i18n import _
 from .widgets import (
-    AppButton, Avatar, Badge, Card, Chip, Header, HBar, Keypad, ListBox, PaymentRow, confirm_dialog,
+    AppButton, Card, ListBox, PaymentRow,
     secondary, toast,
 )
 
@@ -55,8 +55,15 @@ def field(hint="", text="", *, multiline=False, input_filter=None, password=Fals
     ti = TextInput(hint_text=hint, text=text, multiline=multiline, input_filter=input_filter, password=password,
                    input_type=input_type,
                    size_hint_y=None, height=T.TAP, font_size=T.FONT, padding=[dp(14), dp(15)],
-                   background_normal="", background_active="", background_color=(0.96, 0.97, 0.98, 1),
-                   foreground_color=T.INK, cursor_color=T.BRAND, write_tab=False)
+                   background_normal="", background_active="", background_color=(0, 0, 0, 0),
+                   foreground_color=T.INK, hint_text_color=T.INK3, cursor_color=T.BRAND, write_tab=False)
+    # The design's soft ivory field with rounded corners.
+    from kivy.graphics import Color, RoundedRectangle
+
+    with ti.canvas.before:
+        Color(rgba=T.IVORY)
+        bg = RoundedRectangle(radius=[dp(14)], pos=ti.pos, size=ti.size)
+    ti.bind(pos=lambda w, v: setattr(bg, "pos", v), size=lambda w, v: setattr(bg, "size", v))
     if max_len:
         ti.bind(text=lambda w, v: setattr(w, "text", v[:max_len]) if len(v) > max_len else None)
     return ti
@@ -101,69 +108,145 @@ def status_colors(status: PaymentStatus):
     return T.STATUS_COLORS[status.value]
 
 
-def payment_row(p, on_tap) -> PaymentRow:
-    fg, bg = status_colors(p.status)
-    cat = app().db.get_category(p.category_id)
-    when = p.initiated_at.strftime("%d %b %H:%M") if p.initiated_at else ""
-    if p.status.is_paid:
-        sub = f"{esc(cat.name) if cat else '[color=#b45309]' + _('Uncategorized') + '[/color]'} · {when}"
-    else:
-        sub = when
+def status_tag(p) -> tuple[str, tuple]:
+    """The small tag under the amount: ('✓ Verified', green), ('Cash', grey), ('Failed', red)..."""
+    from .kit import ic
+
+    if p.status is PaymentStatus.PAID_VERIFIED:
+        if p.upi_app == "Cash":
+            return f"{ic('cash')} Cash", T.INK3
+        return f"{ic('check')} Verified", T.OK
+    if p.status is PaymentStatus.PAID_UNVERIFIED:
+        return f"{ic('check')} Paid", T.OK
+    if p.status is PaymentStatus.FAILED:
+        return "Failed", T.DANGER
+    if p.status is PaymentStatus.REFUNDED:
+        return "Refunded", T.INK3
+    return "Pending", T.PENDING
+
+
+def payment_row(p, on_tap, with_date: bool = False, divider: bool = False) -> PaymentRow:
+    """One expense: category tile, name, 'Food · 10:50 AM', amount and its tag."""
+    a = app()
+    cat = a.db.get_category(p.category_id)
+    icon_name, colour, short = T.cat_style(cat)
+    when = ""
+    if p.initiated_at:
+        when = p.initiated_at.strftime("%d %b · %I:%M %p" if with_date else "%I:%M %p").lstrip("0")
     name = p.payee_name or p.payee_vpa
     if p.upi_app == "Cash":
-        # Cash: show what it was for ("Tea and snacks") rather than just "Cash".
-        exp = app().db.get_expense(p.id)
+        exp = a.db.get_expense(p.id)
         if exp and exp.note:
             name = exp.note if p.payee_name == "Cash" else f"{exp.note} · {p.payee_name}"
-    r = PaymentRow(name=name, subtitle=sub, amount=format_inr(p.amount),
-                   status_text=status_label(p),
-                   status_fg=fg, status_bg=bg, accent=cat.color if cat else T.MUTED,
+    sub = f"{esc(short) if cat else '[color=a86a12]' + _('Uncategorized') + '[/color]'} · {when}"
+    tag, tag_colour = status_tag(p)
+    r = PaymentRow(name=esc(name), subtitle=sub, amount=format_inr(p.amount), status_text=tag,
+                   status_fg=tag_colour, accent=colour, icon_name=icon_name, divider=divider,
                    struck=p.status in (PaymentStatus.FAILED, PaymentStatus.REFUNDED), payment_id=p.id)
-    from kivy.utils import get_color_from_hex
-    if cat:
-        r.accent = get_color_from_hex(cat.color)
     r.bind(on_release=lambda *_: on_tap(p.id))
     return r
 
 
+class AppBar(BoxLayout):
+    """Page title (or the EMerger logo), an optional back button and action icons."""
+    title = StringProperty("")
+
+    def __init__(self, title: str = "", back: bool = False, logo: bool = False, **kw):
+        super().__init__(size_hint_y=None, height=dp(62), padding=[dp(16), dp(8), dp(16), dp(6)], spacing=dp(12),
+                         title=title, **kw)
+        from .kit import IconButton
+
+        if back:
+            b = IconButton(name="left", px=dp(20))
+            b.bind(on_release=lambda *_: app().go_back())
+            self.add_widget(_middle(b))
+        if logo:
+            mark = Label(text="E", bold=True, color=T.WHITE, font_size=dp(17), size_hint=(None, None),
+                         size=(dp(32), dp(32)))
+            with mark.canvas.before:
+                from kivy.graphics import Color, RoundedRectangle
+
+                Color(rgba=T.EMERALD)
+                rr = RoundedRectangle(radius=[dp(10)], pos=mark.pos, size=mark.size)
+            mark.bind(pos=lambda w, v: setattr(rr, "pos", v), size=lambda w, v: setattr(rr, "size", v))
+            self.add_widget(_middle(mark))
+        self.lbl = Label(text=self.title, bold=True, color=T.INK, halign="left", valign="middle",
+                         font_size=sp(18) if logo else (sp(20) if back else T.FONT_TITLE), shorten=True)
+        self.lbl.bind(size=lambda w, v: setattr(w, "text_size", v))
+        self.bind(title=lambda *_: setattr(self.lbl, "text", self.title))
+        self.add_widget(self.lbl)
+        self.actions = BoxLayout(size_hint_x=None, spacing=dp(8))
+        self.actions.bind(minimum_width=self.actions.setter("width"))
+        self.add_widget(self.actions)
+
+    def set_actions(self, *buttons) -> None:
+        self.actions.clear_widgets()
+        for b in buttons:
+            self.actions.add_widget(_middle(b))
+
+
+def _middle(w) -> Widget:
+    """Centre a fixed-size widget vertically in a row."""
+    from kivy.uix.anchorlayout import AnchorLayout
+
+    holder = AnchorLayout(size_hint_x=None, width=w.width, anchor_y="center")
+    w.bind(width=lambda *_: setattr(holder, "width", w.width))
+    holder.add_widget(w)
+    return holder
+
+
 class BaseScreen(Screen):
-    """Header + scrollable body + optional footer."""
+    """Title bar + (fixed area) + scrolling body + optional footer and bottom bar."""
 
     title = ""
     back = True
     scroll = True
-    nav = False
-    ads = True            # the myjobhunter.in banner under the title
+    nav = False           # the bottom bar with the + button (main tabs)
+    tab = ""              # which tab is highlighted
+    logo = False          # the EMerger logo instead of a title (Home)
+    ads = True            # the ad banner under the title
 
     def __init__(self, **kw):
         super().__init__(**kw)
         from kivy.graphics import Color, Rectangle
+        from kivy.uix.floatlayout import FloatLayout
 
         with self.canvas.before:
             Color(rgba=T.BG)
             self._bg = Rectangle()
         self.bind(pos=lambda *_: setattr(self._bg, "pos", self.pos),
                   size=lambda *_: setattr(self._bg, "size", self.size))
+        layer = FloatLayout()
         self.root_box = BoxLayout(orientation="vertical")
-        self.header = Header(title=_(self.title), back=self.back)
+        self.header = AppBar(title=_(self.title), back=self.back, logo=self.logo)
         self.root_box.add_widget(self.header)
         if self.ads:
             from .ads import AdBanner
 
             self.root_box.add_widget(AdBanner())
-        self.body = ListBox(padding=[dp(16), dp(14)], spacing=dp(12))
+        self.fixed = BoxLayout(orientation="vertical", size_hint_y=None, height=0, padding=[dp(16), 0],
+                               spacing=dp(10))
+        self.fixed.bind(minimum_height=self.fixed.setter("height"))
+        self.root_box.add_widget(self.fixed)
+        bottom = dp(104) if self.nav else dp(20)
+        self.body = ListBox(padding=[dp(16), dp(8), dp(16), bottom], spacing=dp(12))
         if self.scroll:
-            sv = ScrollView(do_scroll_x=False, bar_width=dp(3))
-            sv.add_widget(self.body)
-            self.root_box.add_widget(sv)
+            self.scroller = ScrollView(do_scroll_x=False, bar_width=dp(2), effect_cls="ScrollEffect")
+            self.scroller.add_widget(self.body)
+            self.root_box.add_widget(self.scroller)
         else:
             self.body.size_hint_y = 1
             self.root_box.add_widget(self.body)
         self.footer = BoxLayout(size_hint_y=None, height=0, padding=[dp(16), dp(8)], spacing=dp(10))
         self.root_box.add_widget(self.footer)
+        layer.add_widget(self.root_box)
         if self.nav:
-            self.root_box.add_widget(NavBar(active=self.name))
-        self.add_widget(self.root_box)
+            from .kit import BottomBar
+
+            self.bottom_bar = BottomBar(self.tab or self.name, on_tab=lambda t: app().go(t, root=True),
+                                        on_add=lambda: app().open_add_menu(), pos_hint={"x": 0, "y": 0})
+            layer.add_widget(self.bottom_bar)
+        self.add_widget(layer)
 
     def set_footer(self, *buttons) -> None:
         self.footer.clear_widgets()
@@ -179,66 +262,60 @@ class BaseScreen(Screen):
         pass
 
 
-class NavBar(BoxLayout):
-    def __init__(self, active: str, **kw):
-        super().__init__(size_hint_y=None, height=dp(60), **kw)
-        from kivy.graphics import Color, Line, Rectangle
-
-        with self.canvas.before:
-            Color(rgba=T.WHITE)
-            self._r = Rectangle()
-            Color(rgba=T.LINE)
-            self._l = Line(points=[])
-        self.bind(pos=self._d, size=self._d)
-        for name, label in (("home", "Home"), ("history", "History"), ("insights", "Insights"),
-                            ("settings", "Settings")):
-            b = AppButton(text=_(label), bg=(0, 0, 0, 0), fg=T.BRAND if name == active else T.MUTED,
-                          font_size=T.FONT_SM, height=dp(60))
-            b.bind(on_release=lambda _b, n=name: app().go(n, root=True))
-            self.add_widget(b)
-
-    def _d(self, *_):
-        self._r.pos, self._r.size = self.pos, self.size
-        self._l.points = [self.x, self.top, self.right, self.top]
-
-
 # ==================================================================== lock
 class LockScreen(BaseScreen):
     """FR-2: local app lock (device biometrics or app PIN)."""
 
-    title = "Unlock"
+    title = ""
     back = False
     scroll = False
     ads = False
 
     def refresh(self):
+        from .kit import NumPad
+
         b = self.body
         b.clear_widgets()
         self.pin = ""
-        b.add_widget(gap(dp(20)))
+        b.add_widget(Widget())
+        mark = Label(text="E", bold=True, color=T.WHITE, font_size=dp(30), size_hint=(None, None),
+                     size=(dp(64), dp(64)))
+        with mark.canvas.before:
+            from kivy.graphics import Color, RoundedRectangle
+
+            Color(rgba=T.EMERALD)
+            rr = RoundedRectangle(radius=[dp(20)], pos=mark.pos, size=mark.size)
+        mark.bind(pos=lambda w, v: setattr(rr, "pos", v), size=lambda w, v: setattr(rr, "size", v))
+        b.add_widget(_middle_row(mark))
         b.add_widget(txt("[b]Enter app PIN[/b]", size=T.FONT_LG, halign="center"))
         b.add_widget(muted("This is your EMerger lock, not your UPI PIN.", halign="center"))
-        self.dots = txt("", size=dp(30), halign="center")
-        b.add_widget(self.dots)
-        self.msg = muted("", halign="center")
-        b.add_widget(self.msg)
-        pad = Keypad(decimals=False, max_len=6, size_hint_y=None, height=dp(260))
-        pad.bind(value=self._on_pin)
-        b.add_widget(pad)
         a = app()
+        self.dots = PinDots(count=a.lock.pin_length or 4)
+        b.add_widget(_middle_row(self.dots))
+        self.msg = muted("", halign="center", color=T.DANGER)
+        b.add_widget(self.msg)
+        pad = NumPad(self._key, decimal=False, outlined=True)
+        b.add_widget(pad)
         if a.lock.biometric and a.platform.biometric_available():
             bio = secondary(text="Use fingerprint / screen lock")
             bio.bind(on_release=lambda *_: a.platform.authenticate_device(self._bio))
             b.add_widget(bio)
             Clock.schedule_once(lambda dt: a.platform.authenticate_device(self._bio), 0.3)
-        self._pad = pad
+        b.add_widget(Widget())
+        self._pad = _PinValue(self)
+
+    def _key(self, key):
+        from .keys import keypad_append
+
+        self.pin = self.pin[:-1] if key == "back" else keypad_append(self.pin, key, decimals=False, max_len=6)
+        self._on_pin(self._pad, self.pin)
 
     def _bio(self, ok):
         if ok:
             app().unlocked()
 
     def _on_pin(self, pad, value):
-        self.dots.text = "* " * len(value) if value else ""
+        self.dots.filled = len(value)
         a = app()
         wait = a.lock.locked_out_for()
         if wait:
@@ -267,78 +344,59 @@ class LockScreen(BaseScreen):
             pad.value = ""
 
 
-# ==================================================================== home
-class HomeScreen(BaseScreen):
-    title = "EMerger"
-    back = False
-    nav = True
+class _PinValue:
+    """Stands in for the old keypad's .value: clearing it clears the typed PIN."""
 
-    def refresh(self):
-        a = app()
-        b = self.body
-        b.clear_widgets()
-        user = a.db.get_user()
-        if user and user.name:
-            b.add_widget(muted(f"Hi {esc(user.name)}"))
+    def __init__(self, screen):
+        self.screen = screen
 
-        if a.compromised_warning:
-            warn = Card(bg=T.WARN_BG, border=T.WARN)
-            warn.add_widget(txt("[b]Security warning[/b]: this device appears to be rooted. Other apps may be "
-                                "able to read your data.", size=T.FONT_SM, color=T.WARN))
-            b.add_widget(warn)
+    @property
+    def value(self):
+        return self.screen.pin
 
-        how = Card(bg=T.BRAND_BG, border=T.BRAND)
-        how.add_widget(txt("[b]Track every UPI payment[/b]", color=T.BRAND_DARK))
-        how.add_widget(muted("1. Pay in Google Pay, PhonePe, Paytm or any UPI app.\n"
-                             "2. On the success screen tap [b]Share[/b] and choose [b]EMerger[/b].\n"
-                             "3. Pick what the expense was and confirm.\n"
-                             "Paid in cash? Tap [b]Cash expense[/b].", color=T.BRAND_DARK))
-        buttons = BoxLayout(size_hint_y=None, height=T.TAP, spacing=dp(10))
-        add = AppButton(text="Add from receipt")   # standard (medium) button size
-        add.bind(on_release=lambda *_: a.open_import())
-        cash = secondary(text="Cash expense")
-        cash.bind(on_release=lambda *_: a.open_cash())
-        buttons.add_widget(add)
-        buttons.add_widget(cash)
-        how.add_widget(buttons)
-        b.add_widget(how)
+    @value.setter
+    def value(self, v):
+        self.screen.pin = v
+        self.screen.dots.filled = len(v)
 
-        summary = monthly_summary(a.db, month_key(a.svc.now()))
-        card = Card()
-        card.add_widget(muted(_("This month")))
-        card.add_widget(txt(f"[b]{format_inr(summary.total)}[/b]", size=T.FONT_XL))
-        card.add_widget(muted(f"{summary.count} expenses" + (
-            f" · last month {format_inr(summary.previous_total)}" if summary.previous_total else "")))
-        b.add_widget(card)
 
-        open_ = a.svc.open_payments()
-        if open_:
-            c = Card(bg=T.PENDING_BG, border=T.PENDING)
-            c.add_widget(txt(f"[b]{len(open_)} payment(s) waiting for status[/b]", color=T.PENDING))
-            btn = AppButton(text="Tell us what happened", bg=T.PENDING)
-            btn.bind(on_release=lambda *_: a.ask_status(open_[0].id))
-            c.add_widget(btn)
-            b.add_widget(c)
+class PinDots(BoxLayout):
+    """○ ○ ○ ○ filled as the PIN is typed."""
 
-        unc = a.svc.uncategorized()
-        if unc:
-            c = Card(bg=T.WARN_BG, border=T.WARN)
-            c.add_widget(txt(f"[b]{len(unc)} {_('Uncategorized')}[/b] · tag them so your summary is accurate",
-                             color=T.WARN, size=T.FONT_SM))
-            btn = AppButton(text="Categorize now", bg=T.WARN)
-            btn.bind(on_release=lambda *_: a.open_category_sheet(unc[0].id))
-            c.add_widget(btn)
-            b.add_widget(c)
+    def __init__(self, count: int = 4, **kw):
+        super().__init__(size_hint=(None, None), height=dp(20), spacing=dp(16), **kw)
+        self.count = count
+        self.filled = 0
+        self.width = count * dp(16) + (count - 1) * dp(16)
+        self.bind(pos=self._draw, size=self._draw)
 
-        b.add_widget(txt("[b]Recent expenses[/b]"))
-        recent = a.db.list_payments(limit=8)
-        if not recent:
-            b.add_widget(muted("No expenses yet. After your next UPI payment, tap Share on the success screen "
-                               "and choose EMerger."))
-        lst = ListBox()
-        for p in recent:
-            lst.add_widget(payment_row(p, a.open_detail))
-        b.add_widget(lst)
+    def __setattr__(self, k, v):
+        super().__setattr__(k, v)
+        if k == "filled" and hasattr(self, "count"):
+            self._draw()
+
+    def _draw(self, *_):
+        from kivy.graphics import Color, Ellipse, Line
+
+        self.canvas.clear()
+        with self.canvas:
+            for i in range(self.count):
+                x = self.x + i * dp(32)
+                if i < self.filled:
+                    Color(rgba=T.EMERALD)
+                    Ellipse(pos=(x, self.y + dp(2)), size=(dp(16), dp(16)))
+                else:
+                    Color(rgba=(0.80, 0.84, 0.83, 1))
+                    Line(circle=(x + dp(8), self.y + dp(10), dp(7)), width=dp(1.2))
+
+
+def _middle_row(w) -> Widget:
+    """Centre a fixed-size widget horizontally."""
+    from kivy.uix.anchorlayout import AnchorLayout
+
+    holder = AnchorLayout(size_hint_y=None, height=w.height, anchor_x="center")
+    holder.add_widget(w)
+    return holder
 
 
 # ============================================================ status check
@@ -413,274 +471,12 @@ class ResultScreen(BaseScreen):
         b.add_widget(done)
 
 
-# ============================================================ history
-class HistoryScreen(BaseScreen):
-    """FR-20: list with search and filters."""
-
-    title = "History"
-    back = False
-    nav = True
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.search = field(_("Search") + " payee, note, tag, UPI ref")
-        self.search.bind(text=lambda *_: self._debounced())
-        self.status_filter = ""
-        self.category_filter: int | None = None
-        self.range_filter = "all"
-        self.min_amount = field("Min ₹", input_filter="float", input_type="number")
-        self.max_amount = field("Max ₹", input_filter="float", input_type="number")
-        self.list_box = None
-        self.min_amount.bind(text=lambda *_: self._debounced())
-        self.max_amount.bind(text=lambda *_: self._debounced())
-        self._ev = None
-
-    def _debounced(self):
-        if self._ev:
-            self._ev.cancel()
-        self._ev = Clock.schedule_once(lambda dt: self.render_list(), 0.25)
-
-    def refresh(self):
-        a = app()
-        b = self.body
-        b.clear_widgets()
-        b.add_widget(detached(self.search))
-
-        def chip_row(options, current, setter, group):
-            s = StackLayout(size_hint_y=None, spacing=dp(6))
-            s.bind(minimum_height=s.setter("height"))
-            for label, val in options:
-                c = Chip(text=label, group=group, value=val, allow_no_selection=False,
-                         state="down" if val == current else "normal")
-                c.bind(on_release=lambda ch: (setter(ch.value), self.render_list()))
-                s.add_widget(c)
-            return s
-
-        b.add_widget(chip_row([("All", "all"), ("This month", "month"), ("Last 7 days", "7d"),
-                               ("Last month", "lastmonth")], self.range_filter,
-                              lambda v: setattr(self, "range_filter", v), "hrange"))
-        b.add_widget(chip_row([("Any status", ""), ("Paid", "paid"), ("Pending", "open"), ("Failed", "failed"),
-                               ("Uncategorized", "unc")], self.status_filter,
-                              lambda v: setattr(self, "status_filter", v), "hstatus"))
-        cats = [("Any category", None)] + [(c.name, c.id) for c in a.db.list_categories()]
-        b.add_widget(chip_row(cats, self.category_filter, lambda v: setattr(self, "category_filter", v), "hcat"))
-        b.add_widget(row(self.min_amount, self.max_amount))
-        self.list_box = ListBox()
-        self.count = muted("")
-        b.add_widget(self.count)
-        b.add_widget(self.list_box)
-        self.render_list()
-
-    def render_list(self):
-        if self.list_box is None:   # search text set before the screen was first opened
-            return
-        a = app()
-        now = a.svc.now()
-        df = dt_ = None
-        if self.range_filter == "month":
-            df = datetime(now.year, now.month, 1)
-        elif self.range_filter == "7d":
-            df = now - timedelta(days=7)
-        elif self.range_filter == "lastmonth":
-            first = datetime(now.year, now.month, 1)
-            dt_ = first
-            df = datetime(*(int(x) for x in shift_month(month_key(now), -1).split("-")), 1)
-        statuses = {
-            "paid": [PaymentStatus.PAID_UNVERIFIED, PaymentStatus.PAID_VERIFIED],
-            "open": [PaymentStatus.PENDING, PaymentStatus.UNKNOWN],
-            "failed": [PaymentStatus.FAILED],
-        }.get(self.status_filter)
-
-        def dec(s):
-            try:
-                return Decimal(s) if s.strip() else None
-            except Exception:
-                return None
-
-        items = a.db.list_payments(search=self.search.text, statuses=statuses, category_id=self.category_filter,
-                                   uncategorized=self.status_filter == "unc", date_from=df, date_to=dt_,
-                                   min_amount=dec(self.min_amount.text), max_amount=dec(self.max_amount.text),
-                                   limit=300)
-        self.list_box.clear_widgets()
-        total = sum((p.amount for p in items if p.status.is_paid), Decimal("0"))
-        self.count.text = f"{len(items)} payments · {format_inr(total)} paid"
-        for p in items:
-            self.list_box.add_widget(payment_row(p, a.open_detail))
-
-
-# ================================================================== detail
-class DetailScreen(BaseScreen):
-    title = "Expense details"
-
-    def refresh(self):
-        a = app()
-        p = a.db.get_payment(a.detail_id)
-        b = self.body
-        b.clear_widgets()
-        if not p:
-            return
-        exp = a.db.get_expense(p.id)
-        fg, bg = status_colors(p.status)
-        card = Card()
-        card.add_widget(txt(f"[b]{format_inr(p.amount)}[/b]", size=T.FONT_XL))
-        card.add_widget(Badge(text=status_label(p), fg=fg, bg=bg))
-        card.add_widget(txt(f"[b]{esc(p.payee_name or payee_label(p))}[/b]"))
-        vpa = p.payee_vpa if not p.payee_vpa.startswith("receipt:") else ""
-        if vpa:
-            card.add_widget(muted(esc(vpa)))
-        lines = [("Date", f"{p.initiated_at:%d %b %Y, %I:%M %p}" if p.initiated_at else "")]
-        if p.upi_txn_id:
-            lines.append(("UPI ref", p.upi_txn_id))
-        if p.upi_app and p.upi_app != "receipt":
-            lines.append(("Paid via", app_name(p.upi_app)))
-        if p.note:
-            lines.append(("Payment note", p.note))
-        if p.failure_reason:
-            lines.append(("Reason", p.failure_reason))
-        for k, v in lines:
-            card.add_widget(muted(f"{k}: [color=#1b1f2a]{esc(v)}[/color]"))
-        b.add_widget(card)
-
-        if p.status.is_paid or p.status.is_open:
-            cc = Card()
-            cat = a.db.get_category(exp.category_id) if exp else None
-            draft = " (draft until status is confirmed)" if exp and exp.is_draft else ""
-            cc.add_widget(txt(f"Category: [b]{esc(cat.name) if cat else _('Uncategorized')}[/b]{draft}"))
-            if exp and exp.note:
-                cc.add_widget(muted(f"Note: {esc(exp.note)}"))
-            if exp and exp.tags:
-                cc.add_widget(muted("Tags: " + esc(", ".join(exp.tags))))
-            if exp:
-                cc.add_widget(muted("Business" if exp.business_flag else "Personal"))
-            edit = secondary(text="Edit category / note")
-            edit.bind(on_release=lambda *_: a.open_category_sheet(p.id))
-            cc.add_widget(edit)
-            b.add_widget(cc)
-
-        if p.receipt_path:
-            from pathlib import Path
-
-            from kivy.uix.image import Image
-
-            if Path(p.receipt_path).exists():
-                rc = Card()
-                rc.add_widget(txt("[b]Receipt[/b]"))
-                rc.add_widget(Image(source=p.receipt_path, size_hint_y=None, height=dp(420), fit_mode="contain"))
-                b.add_widget(rc)
-
-        actions = []
-        if p.status.is_open:
-            actions.append(("Update status", lambda: a.ask_status(p.id), None))
-        if p.status.is_paid:
-            actions.append(("Mark refunded", lambda: confirm_dialog(
-                "Mark refunded?", "Refunded payments are excluded from your spend totals.",
-                lambda: (a.svc.mark_refunded(p.id), self.refresh()), yes="Mark refunded"), None))
-        actions.append(("Delete expense", lambda: confirm_dialog(
-            "Delete this expense?", "It will be removed from your history and totals, with its receipt.",
-            lambda: a.delete_expense(p.id), yes="Delete", danger=True), T.DANGER))
-        for label, fn, color in actions:
-            btn = secondary(text=label)
-            if color:
-                btn.fg = btn.border = color
-            btn.bind(on_release=lambda _b, f=fn: f())
-            b.add_widget(btn)
-
-
-# ================================================================ insights
-class InsightsScreen(BaseScreen):
-    """FR-21/FR-22: monthly summary, category chart, top payees, budgets."""
-
-    title = "Insights"
-    back = False
-    nav = True
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.month = ""
-
-    def refresh(self):
-        from kivy.utils import get_color_from_hex
-
-        a = app()
-        self.month = self.month or month_key(a.svc.now())
-        s = monthly_summary(a.db, self.month)
-        b = self.body
-        b.clear_widgets()
-
-        nav = row(height=dp(44))
-        prev = secondary(text="<", size_hint_x=None, width=dp(52), height=dp(44))
-        nxt = secondary(text=">", size_hint_x=None, width=dp(52), height=dp(44))
-        prev.bind(on_release=lambda *_: self._shift(-1))
-        nxt.bind(on_release=lambda *_: self._shift(1))
-        y, m = (int(x) for x in self.month.split("-"))
-        nav.add_widget(prev)
-        nav.add_widget(Label(text=f"{datetime(y, m, 1):%B %Y}", bold=True, color=T.INK, font_size=T.FONT))
-        nav.add_widget(nxt)
-        b.add_widget(nav)
-
-        card = Card()
-        card.add_widget(muted(_("Total spent")))
-        card.add_widget(txt(f"[b]{format_inr(s.total)}[/b]", size=T.FONT_XL))
-        if s.previous_total:
-            diff = s.total - s.previous_total
-            word = "more" if diff > 0 else "less"
-            card.add_widget(muted(f"{format_inr(abs(diff))} {word} than last month"))
-        card.add_widget(muted(f"{s.count} payments · Personal {format_inr(s.personal_total)} · "
-                              f"Business {format_inr(s.business_total)}"))
-        b.add_widget(card)
-
-        cc = Card()
-        cc.add_widget(txt("[b]By category[/b]"))
-        if not s.by_category:
-            cc.add_widget(muted("No paid payments this month."))
-        for t in s.by_category:
-            line = row(height=dp(22))
-            line.add_widget(txt(esc(t.name), size=T.FONT_SM))
-            line.add_widget(txt(f"{format_inr(t.amount)}  [color=#5b6475]{t.share:.0%}[/color]", size=T.FONT_SM,
-                                halign="right"))
-            cc.add_widget(line)
-            cc.add_widget(HBar(ratio=t.share, color=get_color_from_hex(t.color), size_hint_y=None,
-                               height=dp(10)))
-        b.add_widget(cc)
-
-        if s.budgets:
-            bc = Card()
-            bc.add_widget(txt(f"[b]{_('Budgets')}[/b]"))
-            for bs in s.budgets:
-                color = {"ok": T.OK, "warn": T.WARN, "over": T.DANGER}[bs.level]
-                bc.add_widget(txt(f"{esc(bs.name)}: {format_inr(bs.spent)} of {format_inr(bs.limit)} "
-                                  f"([b]{bs.ratio:.0%}[/b])", size=T.FONT_SM, color=color))
-                bc.add_widget(HBar(ratio=bs.ratio, color=color, size_hint_y=None, height=dp(10)))
-            b.add_widget(bc)
-
-        tp = Card()
-        tp.add_widget(txt(f"[b]{_('Top payees')}[/b]"))
-        if not s.top_payees:
-            tp.add_widget(muted("Nothing yet."))
-        for t in s.top_payees:
-            line = row(height=dp(26))
-            line.add_widget(txt(f"{esc(t.name)} [color=#5b6475]({t.count})[/color]", size=T.FONT_SM))
-            line.add_widget(txt(format_inr(t.amount), size=T.FONT_SM, halign="right"))
-            tp.add_widget(line)
-        b.add_widget(tp)
-
-        if s.uncategorized_count:
-            b.add_widget(muted(f"{s.uncategorized_count} uncategorized payment(s) are included as "
-                               f"'{_('Uncategorized')}'."))
-        bud = secondary(text="Set budgets")
-        bud.bind(on_release=lambda *_: a.go("budgets"))
-        b.add_widget(bud)
-
-    def _shift(self, d):
-        self.month = shift_month(self.month, d)
-        self.refresh()
-
-
 # ============================================================== categories
 class CategoriesScreen(BaseScreen):
     """Add, rename, reorder, remove (and restore) categories; personal or business."""
 
     title = "Categories"
+    ads = False
 
     def refresh(self):
         a = app()
@@ -749,6 +545,7 @@ class BudgetsScreen(BaseScreen):
     """FR-22: monthly budget per category."""
 
     title = "Budgets"
+    ads = False
 
     def refresh(self):
         a = app()
@@ -785,11 +582,14 @@ class BudgetsScreen(BaseScreen):
 
 # ================================================================== payees
 class PayeesScreen(BaseScreen):
-    """Everyone you've paid, with how much in total."""
+    """Everyone you've paid, with how much in total; tap for their payments."""
 
     title = "Payees"
+    ads = False
 
     def refresh(self):
+        from .kit import SettingRow, empty_state, list_card
+
         a = app()
         b = self.body
         b.clear_widgets()
@@ -799,183 +599,19 @@ class PayeesScreen(BaseScreen):
             t[0] += p.amount
             t[1] += 1
         if not totals:
-            b.add_widget(muted("People and shops you pay will appear here."))
+            b.add_widget(empty_state("users", "No payees yet", "People and shops you pay will appear here."))
+            return
+        rows = []
         for amount, count, p in sorted(totals.values(), key=lambda t: t[0], reverse=True):
-            card = Card(padding=dp(12))
-            top = row(Avatar(text=p.payee_name or p.payee_vpa), height=dp(44), spacing=dp(12))
-            nm = BoxLayout(orientation="vertical")
-            nm.add_widget(txt(f"[b]{esc(p.payee_name or payee_label(p))}[/b]"))
-            nm.add_widget(muted(f"{count} payment{'s' if count != 1 else ''} · {format_inr(amount)}"))
-            top.add_widget(nm)
-            card.add_widget(top)
-            hist = secondary(text="See payments", height=dp(44))
-            hist.bind(on_release=lambda _b, name=(p.payee_name or p.payee_vpa): self.show_history(name))
-            card.add_widget(hist)
-            b.add_widget(card)
+            name = p.payee_name or payee_label(p)
+            r = SettingRow("wallet" if p.upi_app != "Cash" else "cash", esc(name),
+                           f"{count} payment{'s' if count != 1 else ''} · {format_inr(amount)}")
+            r.bind(on_release=lambda _r, pid=p.payee_id: self.show_history(pid))
+            rows.append(r)
+        b.add_widget(list_card(rows))
 
-    def show_history(self, text):
+    def show_history(self, payee_id: int):
         h = app().sm.get_screen("history")
-        h.search.text = text
+        h.reset_filters()
+        h.f_payee = payee_id
         app().go("history", root=True)
-
-
-# ================================================================ settings
-class SettingsScreen(BaseScreen):
-    title = "Settings"
-    back = False
-    nav = True
-
-    def refresh(self):
-        a = app()
-        b = self.body
-        b.clear_widgets()
-        info = Card(bg=T.BRAND_BG, border=T.BRAND)
-        info.add_widget(txt("[b]Your data stays on this phone[/b]", color=T.BRAND_DARK))
-        info.add_widget(muted("EMerger has no account and sends your data to no server. Receipts are read on "
-                              "the phone. Use Export to keep a copy.\nAds: the app downloads the current "
-                              "myjobhunter.in ad pictures. Nothing about you or your expenses is sent.",
-                              color=T.BRAND_DARK))
-        b.add_widget(info)
-
-        # App lock
-        lock = Card()
-        lock.add_widget(txt("[b]App lock[/b]"))
-        lock.add_widget(muted("A 4-6 digit PIN for this app only. Never use your UPI PIN here."))
-        if a.lock.enabled:
-            off = secondary(text="Turn off app lock")
-            off.bind(on_release=lambda *_: (a.lock.disable(), self.refresh()))
-            lock.add_widget(off)
-            if a.platform.biometric_available():
-                bio = secondary(text=f"Fingerprint / screen lock: {'on' if a.lock.biometric else 'off'}")
-                bio.bind(on_release=lambda *_: (a.lock.set_biometric(not a.lock.biometric), self.refresh()))
-                lock.add_widget(bio)
-        else:
-            pin = field("New app PIN (4-6 digits)", input_filter="int", password=True, max_len=6, input_type="number")
-            pin2 = field("Repeat PIN", input_filter="int", password=True, max_len=6, input_type="number")
-            lock.add_widget(pin)
-            lock.add_widget(pin2)
-            on = AppButton(text="Turn on app lock")
-            on.bind(on_release=lambda *_: self.set_pin(pin.text, pin2.text))
-            lock.add_widget(on)
-        b.add_widget(lock)
-
-
-        # Privacy on screen
-        sec = Card()
-        sec.add_widget(txt("[b]Screen privacy[/b]"))
-        hide = a.db.get_setting("secure_screen", "1") == "1"
-        hb = secondary(text=f"Hide EMerger in screenshots and recent apps: {'on' if hide else 'off'}")
-
-        def toggle_hide(*_):
-            a.db.set_setting("secure_screen", "0" if hide else "1")
-            a.platform.set_secure_screen(not hide)
-            self.refresh()
-
-        hb.bind(on_release=toggle_hide)
-        sec.add_widget(hb)
-        sec.add_widget(muted("Stops other apps and screen recordings from capturing your expenses."))
-        b.add_widget(sec)
-
-        # Reminders
-        rem = Card()
-        rem.add_widget(txt("[b]Reminders[/b]"))
-        on = a.db.get_setting("reminder_enabled", "1") == "1"
-        tb = secondary(text=f"Daily uncategorized reminder: {'on' if on else 'off'}")
-        tb.bind(on_release=lambda *_: (a.db.set_setting("reminder_enabled", "0" if on else "1"), self.refresh()))
-        rem.add_widget(tb)
-        if on:
-            t = a.db.get_setting("reminder_time", "21:00")
-            times = StackLayout(size_hint_y=None, spacing=dp(6))
-            times.bind(minimum_height=times.setter("height"))
-            for opt in ("09:00", "13:00", "18:00", "21:00", "22:30"):
-                c = Chip(text=opt, group="remtime", value=opt, allow_no_selection=False,
-                         state="down" if opt == t else "normal")
-                c.bind(on_release=lambda ch: a.db.set_setting("reminder_time", ch.value))
-                times.add_widget(c)
-            rem.add_widget(times)
-        b.add_widget(rem)
-
-        # Data
-        data = Card()
-        data.add_widget(txt("[b]Data[/b]"))
-        for label, fn in (
-            ("Manage categories", lambda: a.go("categories")),
-            ("Budgets", lambda: a.go("budgets")),
-            ("Payees", lambda: a.go("payees")),
-            ("Export this month (CSV)", lambda: a.export("csv", "month")),
-            ("Export this month (PDF)", lambda: a.export("pdf", "month")),
-            ("Export last 12 months (CSV)", lambda: a.export("csv", "year")),
-        ):
-            btn = secondary(text=label)
-            btn.bind(on_release=lambda _b, f=fn: f())
-            data.add_widget(btn)
-        b.add_widget(data)
-
-        # Language
-        from .i18n import LANGUAGES, get_language
-
-        lang = Card()
-        lang.add_widget(txt(f"[b]{_('Language')}[/b]"))
-        ls = StackLayout(size_hint_y=None, spacing=dp(6))
-        ls.bind(minimum_height=ls.setter("height"))
-        for code, label in LANGUAGES.items():
-            c = Chip(text=label, group="lang", value=code, allow_no_selection=False,
-                     state="down" if code == get_language() else "normal",
-                     font_script_name="Taml" if code == "ta" else "Zyyy")
-            c.bind(on_release=lambda ch: a.set_language(ch.value))
-            ls.add_widget(c)
-        lang.add_widget(ls)
-        b.add_widget(lang)
-
-        # Privacy
-        priv = Card(bg=T.DANGER_BG, border=T.DANGER)
-        priv.add_widget(txt("[b]Privacy[/b]", color=T.DANGER))
-        priv.add_widget(muted("Delete all your data from this phone. This cannot be undone."))
-        dl = AppButton(text="Delete my data", bg=T.DANGER)
-        dl.bind(on_release=lambda *_: confirm_dialog(
-            "Delete all data?", "All expenses, receipt screenshots, categories and settings will be erased.", a.delete_all_data,
-            yes="Delete", danger=True))
-        priv.add_widget(dl)
-        b.add_widget(priv)
-        # Error log: what to send us if something goes wrong on a phone.
-        errors = a.crash_guard.read()
-        err = Card()
-        err.add_widget(txt("[b]Error log[/b]"))
-        if errors:
-            last = errors.strip().split("\n--- ")[-1].strip().splitlines()
-            summary = "\n".join(last[:1] + last[-3:])
-            err.add_widget(muted(f"{errors.count('--- ')} error(s) recorded. Latest:"))
-            err.add_widget(muted(esc(summary[-600:]), color=T.DANGER))
-            share = secondary(text="Share error log")
-            share.bind(on_release=lambda *_: a.share_error_log())
-            clear = secondary(text="Clear error log")
-            clear.bind(on_release=lambda *_: (a.crash_guard.clear(), self.refresh()))
-            err.add_widget(share)
-            err.add_widget(clear)
-        else:
-            err.add_widget(muted("No errors recorded."))
-        b.add_widget(err)
-
-        from .. import __version__
-
-        if a.remote is not None:
-            upd = Card()
-            upd.add_widget(txt(f"[b]App version {__version__}[/b]"))
-            check = secondary(text="Check for updates")
-            check.bind(on_release=lambda *_: a.check_updates_now())
-            upd.add_widget(check)
-            b.add_widget(upd)
-        b.add_widget(muted(f"EMerger v{__version__} · We never ask for your UPI PIN or bank details.",
-                           halign="center"))
-
-    def set_pin(self, p1, p2):
-        if p1 != p2:
-            toast("PINs don't match")
-            return
-        try:
-            app().lock.set_pin(p1)
-        except ValueError as e:
-            toast(str(e))
-            return
-        toast("App lock is on")
-        self.refresh()
