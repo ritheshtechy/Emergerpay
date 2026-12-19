@@ -33,9 +33,19 @@ if [ -x "$HOME/.emerger-build/bin/buildozer" ]; then
   export PATH="$VIRTUAL_ENV/bin:$PATH"
 fi
 command -v buildozer >/dev/null || die "buildozer not found: run tools/setup_build_machine.sh first"
-if [ -z "${JAVA_HOME:-}" ] && [ -d /usr/lib/jvm/java-21-openjdk-amd64 ]; then
-  export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+# Gradle 8.14 (used by the Android build) runs on Java 17-24. Codespaces default to a
+# newer Java, which makes the final packaging fail in about a second: use Java 21.
+java_major() { "${1:-java}" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1; }
+J21=$(ls -d /usr/lib/jvm/java-21-openjdk-* 2>/dev/null | head -1)
+CUR=$(java_major "${JAVA_HOME:+$JAVA_HOME/bin/}java")
+if [ -n "$J21" ] && { [ -z "$CUR" ] || [ "$CUR" -lt 17 ] || [ "$CUR" -gt 24 ]; }; then
+  export JAVA_HOME="$J21"
+  export PATH="$JAVA_HOME/bin:$PATH"
 fi
+CUR=$(java_major "${JAVA_HOME:+$JAVA_HOME/bin/}java")
+{ [ -n "$CUR" ] && [ "$CUR" -ge 17 ] && [ "$CUR" -le 24 ]; } || \
+  die "Java $CUR found; the Android build needs Java 17-24 (run tools/setup_build_machine.sh)"
+echo "Using Java $CUR"
 # First build on this machine: let buildozer install the Android SDK parts
 # (buildozer.spec skips SDK updates to keep later builds fast and repeatable).
 if ! ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/* >/dev/null 2>&1; then
