@@ -28,7 +28,10 @@ grep -q "^version = $VERSION\$" buildozer.spec || die "buildozer.spec version do
 grep -q '^SUPABASE_URL = ""' emergerpay/config.py && echo "warning: SUPABASE_URL is empty: no update notices or online ads in this build" >&2
 
 # Build tools installed by tools/setup_build_machine.sh
-[ -x "$HOME/.emerger-build/bin/buildozer" ] && export PATH="$HOME/.emerger-build/bin:$PATH"
+if [ -x "$HOME/.emerger-build/bin/buildozer" ]; then
+  export VIRTUAL_ENV="$HOME/.emerger-build"     # = activated: buildozer then skips "pip --user"
+  export PATH="$VIRTUAL_ENV/bin:$PATH"
+fi
 command -v buildozer >/dev/null || die "buildozer not found: run tools/setup_build_machine.sh first"
 if [ -z "${JAVA_HOME:-}" ] && [ -d /usr/lib/jvm/java-21-openjdk-amd64 ]; then
   export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
