@@ -23,5 +23,5 @@ ALLOW_SERVER_CHANGE = True
 # Local development servers that may use plain http (never reachable from the internet).
 DEV_HTTP_HOSTS = {"localhost", "127.0.0.1", "10.0.2.2"}
 
-SUPABASE_URL = ""
-SUPABASE_KEY = ""
+SUPABASE_URL = "https://qsimrljbigsnpmmmyyiu.supabase.co"
+SUPABASE_KEY = "sb_publishable_oouubaWUGON5BTlWL0H3WQ_D7uVcndR"  # public, read-only key (see above)

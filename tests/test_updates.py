@@ -23,10 +23,18 @@ def test_project_url_must_be_plain_https(url):
         R.check_project_url(url)
 
 
-def test_not_configured_means_off(monkeypatch):
-    monkeypatch.delenv("EMP_SUPABASE_URL", raising=False)
-    monkeypatch.delenv("EMP_SUPABASE_KEY", raising=False)
+def test_switched_off_means_off(monkeypatch):
+    monkeypatch.setenv("EMP_SUPABASE_URL", "")
     assert R.configured() is None
+
+
+def test_build_settings_are_a_public_https_project():
+    from emergerpay import config
+
+    if config.SUPABASE_URL:
+        assert R.check_project_url(config.SUPABASE_URL) == config.SUPABASE_URL
+        assert config.SUPABASE_KEY.startswith(("sb_publishable_", "eyJ"))
+        assert not config.SUPABASE_KEY.startswith("sb_secret_") and not R._is_service_role(config.SUPABASE_KEY)
 
 
 def _jwt(role):

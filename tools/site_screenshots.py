@@ -15,6 +15,7 @@ sys.path.insert(0, ROOT)
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "site", "images")
 os.environ["EMP_DATA_DIR"] = tempfile.mkdtemp()
 os.environ["EMP_ADS_URL"] = ""
+os.environ["EMP_SUPABASE_URL"] = ""      # no real Supabase in tests
 os.environ["KIVY_NO_ARGS"] = "1"
 
 from kivy.config import Config  # noqa: E402
