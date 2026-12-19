@@ -8,3 +8,8 @@ bin/
 *.db-shm
 .venv/
 venv/
+# Signing keys: never commit (keep them outside the project, backed up safely)
+*.keystore
+*.jks
+*.p12
+keystore.properties

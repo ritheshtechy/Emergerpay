@@ -122,6 +122,11 @@ The APK lands in `bin/`. It is about 67 MB, mostly the offline text-recognition 
 
 - **Some Google Pay receipts aren't read (0.6.0).** A dark-mode Google Pay receipt for ₹1 came back with no text at all, so the amount and "Paid to" stay empty and must be typed in. Receipts from other UPI apps are read. Next step: share that receipt again and check **Settings → Error log**, which records the image size and the reader's reason.
 
+## Going live
+
+**[SETUP.md](SETUP.md)**: Supabase (update notices + ads), your signing key, signed release builds
+(`tools/build_release.sh`), GitHub Releases for the APK, and the website on Vercel (`site/`).
+
 ## Ads (myjobhunter.in)
 
 EMerger shows a slim ad banner under the title of every page (not on the lock screen) and, once a day when the app is opened, a popup ad. The popup can be closed after a 10-second countdown. Tapping either ad opens its link in the browser. The popup is never shown over an expense being added.
@@ -135,5 +140,7 @@ EMerger shows a slim ad banner under the title of every page (not on the lock sc
 | `popup.png` | the popup, 1080 × 1350 px (4 : 5) |
 
 To change an ad, upload a picture with a **new file name** (e.g. `banner-jan.png`) and put that name in `ads.json`. Phones check the file at most every 6 hours, so new ads appear within a few hours. Set `"enabled": false` to switch all ads off. Pictures and links must be https addresses on myjobhunter.in; anything else is ignored. PNG, JPEG, WebP or GIF, up to 1 MB each.
+
+**With Supabase set up** (see SETUP.md) the ads come from the Supabase `ads` table instead, and pictures from its `ads` storage bucket.
 
 Until the file has been read (first start, offline, file not uploaded yet) the built-in ads in `emergerpay/assets/ads/` are shown. `python tools/make_ad_banners.py` redraws them.

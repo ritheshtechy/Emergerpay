@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Builds a release APK signed with YOUR key: bin/EMerger.apk
+#
+# The key and its passwords come from environment variables, so they are never
+# written into the project:
+#   export EMERGER_KEYSTORE=/path/outside/the/project/emerger-release.jks
+#   export EMERGER_KEY_ALIAS=emerger
+#   read -rs EMERGER_KEYSTORE_PASSWORD && export EMERGER_KEYSTORE_PASSWORD   # typed, not shown
+#   (optional) export EMERGER_KEY_PASSWORD=...   # if the key has its own password; else same as above
+#   tools/build_release.sh
+#
+# Every update MUST be signed with the same key, or it won't install over the
+# old app. Lose the key = you can never update the app again. Back it up.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+
+die() { echo "error: $*" >&2; exit 1; }
+: "${EMERGER_KEYSTORE:?set EMERGER_KEYSTORE to your .jks file (see SETUP.md)}"
+: "${EMERGER_KEY_ALIAS:?set EMERGER_KEY_ALIAS (e.g. emerger)}"
+: "${EMERGER_KEYSTORE_PASSWORD:?set EMERGER_KEYSTORE_PASSWORD}"
+[ -f "$EMERGER_KEYSTORE" ] || die "no key file at $EMERGER_KEYSTORE"
+KS=$(realpath "$EMERGER_KEYSTORE")
+case "$KS" in "$ROOT"/*) die "keep the key OUTSIDE the project folder (it must never be committed)";; esac
+
+VERSION=$(python3 -c "import emergerpay; print(emergerpay.__version__)")
+grep -q "^version = $VERSION\$" buildozer.spec || die "buildozer.spec version doesn't match emergerpay/__init__.py ($VERSION)"
+grep -q '^SUPABASE_URL = ""' emergerpay/config.py && echo "warning: SUPABASE_URL is empty: no update notices or online ads in this build" >&2
+
+export P4A_RELEASE_KEYSTORE="$KS"
+export P4A_RELEASE_KEYALIAS="$EMERGER_KEY_ALIAS"
+export P4A_RELEASE_KEYSTORE_PASSWD="$EMERGER_KEYSTORE_PASSWORD"
+export P4A_RELEASE_KEYALIAS_PASSWD="${EMERGER_KEY_PASSWORD:-$EMERGER_KEYSTORE_PASSWORD}"
+
+# python-for-android bug: building two architectures re-runs "venv" over an
+# upgraded one and breaks pip. Recreate it each time (applied once p4a is downloaded).
+patch_p4a() {
+  local f=.buildozer/android/platform/python-for-android/pythonforandroid/build.py
+  [ -f "$f" ] || return 0
+  grep -q "shutil.rmtree('venv', ignore_errors=True)" "$f" && return 0
+  python3 - "$f" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "        shprint(host_python, '-m', 'venv', 'venv')"
+if old in s:
+    s = s.replace(old, "        shutil.rmtree('venv', ignore_errors=True)\n" + old, 1)
+    open(p, "w").write(s)
+    print("patched python-for-android (venv rebuild)")
+PY
+}
+
+# Gradle's packaging step sometimes fails once and works on the next try.
+ok=""
+for try in 1 2 3; do
+  patch_p4a
+  if buildozer android release < <(yes) > "bin/release-build.log" 2>&1; then ok=1; break; fi
+  echo "build try $try failed (see bin/release-build.log), retrying..." >&2
+done
+[ -n "$ok" ] || die "release build failed: see bin/release-build.log"
+
+APK=$(ls -t bin/*-"$VERSION"-*-release.apk 2>/dev/null | head -1)
+[ -n "$APK" ] || die "no signed release APK found in bin/"
+APKSIGNER=$(ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/apksigner | sort -V | tail -1)
+"$APKSIGNER" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)" || die "APK isn't signed"
+cp "$APK" bin/EMerger.apk
+echo
+echo "Signed release APK: bin/EMerger.apk (version $VERSION, $(du -m bin/EMerger.apk | cut -f1) MB)"
+echo "SHA-256 of the file: $(sha256sum bin/EMerger.apk | cut -d' ' -f1)"

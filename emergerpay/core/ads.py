@@ -1,7 +1,11 @@
-"""Ads from myjobhunter.in: a small banner on every page and one popup a day.
+"""Ads: a small banner on every page and one popup a day.
 
-What's shown is decided by a small JSON file on the website (ADS_URL), so the
-ads can be changed without updating the app:
+What's shown is decided online, so the ads can be changed without updating the app:
+
+* With Supabase set up (config.SUPABASE_URL/KEY, supabase/setup.sql), from the
+  "ads" table: one row per slot ("banner", "popup") with image_url, link,
+  seconds and enabled. Pictures live in the project's public "ads" bucket.
+* Otherwise from a small JSON file on myjobhunter.in (ADS_URL):
 
     {
       "enabled": true,
@@ -77,6 +81,47 @@ def safe_url(url) -> str | None:
     return url.strip()
 
 
+def safe_link(url) -> str | None:
+    """Any plain https link (where tapping an ad from the Supabase table may go)."""
+    if not isinstance(url, str) or len(url) > 500:
+        return None
+    try:
+        u = urlparse(url.strip())
+    except ValueError:
+        return None
+    if u.scheme != "https" or not u.hostname or u.username or u.password or u.port not in (None, 443):
+        return None
+    return url.strip()
+
+
+def image_url_ok(url, hosts) -> str | None:
+    """An https picture address on one of `hosts`."""
+    ok = safe_link(url)
+    if ok is None or (urlparse(ok).hostname or "").lower() not in hosts:
+        return None
+    return ok
+
+
+def ads_from_rows(rows: list[dict], image_hosts) -> dict:
+    """The Supabase "ads" table -> the same shape as parse_ads()."""
+    out = {"enabled": False, "banner": None, "popup": None, "seconds": POPUP_SECONDS}
+    for row in rows[:10]:
+        slot = row.get("slot")
+        if slot not in ("banner", "popup") or row.get("enabled") is not True:
+            continue
+        image = image_url_ok(row.get("image_url"), image_hosts)
+        if image is None:
+            continue
+        out["enabled"] = True
+        out[slot] = {"image": image, "link": safe_link(row.get("link")) or DEFAULT_LINK}
+        if slot == "popup":
+            try:
+                out["seconds"] = max(3, min(30, int(row.get("seconds") or POPUP_SECONDS)))
+            except (TypeError, ValueError):
+                pass
+    return out
+
+
 def parse_ads(raw: bytes) -> dict:
     """Check the ad file. Returns {"enabled", "banner": {image, link}|None, "popup": ..., "seconds"}."""
     if len(raw) > MAX_JSON_BYTES:
@@ -102,17 +147,17 @@ def parse_ads(raw: bytes) -> dict:
     return out
 
 
-def _fetch(url: str, limit: int) -> bytes:
+def _fetch(url: str, limit: int, hosts=frozenset(ALLOWED_HOSTS)) -> bytes:
     import urllib.request
 
     from .sync import _ssl_context
 
-    if safe_url(url) is None:
+    if image_url_ok(url, hosts) is None:
         raise ValueError(f"not an allowed address: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "EMerger-app"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:  # nosec B310 - https on ALLOWED_HOSTS only
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:  # nosec B310 - https on allowed hosts only
         final = r.geturl()
-        if safe_url(final) is None:
+        if image_url_ok(final, hosts) is None:
             raise ValueError(f"redirected to a non-allowed address: {final}")
         body = r.read(limit + 1)
     if len(body) > limit:
@@ -138,12 +183,28 @@ def _clean_png(src: Path, dst: Path) -> None:
 class AdStore:
     """Keeps the current ads in <data_dir>/ads and refreshes them in the background."""
 
-    def __init__(self, folder: Path, url: str = ADS_URL, fetch=_fetch):
+    def __init__(self, folder: Path, url: str = ADS_URL, fetch=None, remote=None, rows=None):
+        """remote: a core.remote.Remote (Supabase) — then the "ads" table is used instead of `url`.
+        fetch(url, limit) and rows(remote) can be replaced in tests."""
         self.dir = Path(folder)
         self.url = url
-        self._fetch = fetch
+        self.remote = remote
+        self.image_hosts = frozenset(ALLOWED_HOSTS | ({remote.host} if remote else set()))
+        self._fetch = fetch or (lambda u, limit: _fetch(u, limit, self.image_hosts))
+        self._rows = rows or self._supabase_rows
         self._lock = threading.Lock()
         self._busy = False
+
+    @staticmethod
+    def _supabase_rows(remote) -> list[dict]:
+        from .remote import fetch_rows
+
+        return fetch_rows(remote, "ads", "slot,image_url,link,seconds,enabled")
+
+    def _load_meta(self) -> dict:
+        if self.remote is not None:
+            return ads_from_rows(self._rows(self.remote), self.image_hosts)
+        return parse_ads(self._fetch(self.url, MAX_JSON_BYTES))
 
     # --------------------------------------------------------- what to show
     def current(self) -> AdSet:
@@ -176,7 +237,7 @@ class AdStore:
 
     def refresh(self, on_done=None, force: bool = False) -> bool:
         """Download the ad file (and new images) in the background. False if not needed now."""
-        if not self.url or (not force and not self.due()):
+        if not (self.url or self.remote) or (not force and not self.due()):
             return False
         with self._lock:
             if self._busy:
@@ -204,7 +265,7 @@ class AdStore:
     def _update(self) -> bool:
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / "checked").touch()
-        meta = parse_ads(self._fetch(self.url, MAX_JSON_BYTES))
+        meta = self._load_meta()
         old = self._meta() or {}
         for slot in ("banner", "popup"):
             info = meta.get(slot)

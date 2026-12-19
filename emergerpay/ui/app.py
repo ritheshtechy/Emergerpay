@@ -150,8 +150,17 @@ class EMergerPayApp(App):
         self._apply_font()
         self.svc = PaymentService(self.db)
         from ..core.ads import AdStore
+        from ..core.remote import configured
 
-        self.ads = AdStore(data_dir / "ads", url=os.environ.get("EMP_ADS_URL", ADS_URL))
+        try:
+            self.remote = configured()          # Supabase: ads + update notices
+        except ValueError as e:
+            log.error("Supabase settings ignored: %s", e)
+            self.remote = None
+        self.ads = AdStore(data_dir / "ads", url=os.environ.get("EMP_ADS_URL", ADS_URL), remote=self.remote)
+        from ..core.updates import UpdateChecker
+
+        self.updates = UpdateChecker(data_dir / "updates", self.remote)
         self.lock = AppLock(self.db)
         self.flow = Flow()
         self.detail_id: int | None = None
@@ -187,6 +196,7 @@ class EMergerPayApp(App):
 
     def _after_start(self) -> None:
         self.refresh_ads()
+        self.check_updates()
         self.platform.request_notifications()
         if self.platform.is_device_compromised():
             self.compromised_warning = True
@@ -269,7 +279,74 @@ class EMergerPayApp(App):
             Clock.schedule_once(lambda dt: self.import_shared(item), 0.2)
             return
         Clock.schedule_once(lambda dt: self.check_open_payments(), 0.3)
-        Clock.schedule_once(lambda dt: self.show_daily_ad(), 1.0)
+        Clock.schedule_once(lambda dt: self.show_start_popups(), 1.0)
+
+    def show_start_popups(self) -> None:
+        """On opening: an update notice if one is due, else the daily ad (never both)."""
+        if not self.show_update_notice():
+            self.show_daily_ad()
+
+    # -------------------------------------------------------------- updates
+    def _popup_free(self, any_screen: bool = False) -> bool:
+        from kivy.uix.modalview import ModalView
+
+        return not self.locked and (any_screen or self.sm.current == "home") and \
+            not any(isinstance(w, ModalView) for w in Window.children)
+
+    def show_update_notice(self, force: bool = False) -> bool:
+        """'Update available' if the last check found a newer version (once a day; always if required)."""
+        from .. import __version__
+        from ..core.updates import prompt_due, prompt_key
+
+        release = self.updates.cached()
+        if release is None or release.status(__version__) is None:
+            return False
+        if not force and not prompt_due(release, __version__, self.db.get_setting("update_prompt")):
+            return False
+        if not self._popup_free(any_screen=force):
+            return False
+        from .update import UpdatePopup
+
+        self.db.set_setting("update_prompt", prompt_key(release))
+        UpdatePopup(release, __version__, release.status(__version__)).open()
+        return True
+
+    def check_updates(self, force: bool = False, on_result=None) -> bool:
+        """Ask Supabase for the latest version in the background (at most every few hours)."""
+        def done(release, error):
+            def back(dt):
+                if on_result is not None:
+                    on_result(release, error)
+                elif release is not None:
+                    self._notice_when_free(5)
+            Clock.schedule_once(back, 0)
+        return self.updates.refresh(done, force=force)
+
+    def _notice_when_free(self, tries: int) -> None:
+        """Show the notice once nothing else is open (the daily ad may be on screen)."""
+        if self.show_update_notice() or tries <= 0:
+            return
+        if self.updates.cached() is not None:
+            Clock.schedule_once(lambda dt: self._notice_when_free(tries - 1), 5)
+
+    def check_updates_now(self) -> None:
+        """Settings > Check for updates."""
+        from .. import __version__
+
+        if self.remote is None:
+            toast("Update checks aren't set up in this version.")
+            return
+
+        def result(release, error):
+            if error is not None or release is None:
+                toast("Couldn't check for updates. Are you online?")
+            elif release.status(__version__) is None:
+                toast(f"You have the latest version ({__version__}).")
+            else:
+                self.show_update_notice(force=True)
+
+        if self.check_updates(force=True, on_result=result):
+            toast("Checking for updates...")
 
     # ------------------------------------------------------------------ ads
     def refresh_ads(self, force: bool = False) -> None:
@@ -501,7 +578,8 @@ class EMergerPayApp(App):
             self.show_lock()      # the daily ad comes after unlock (enter_home)
         elif self.sm.current in ("home",):
             self.sm.get_screen("home").refresh()
-            Clock.schedule_once(lambda dt: self.show_daily_ad(), 1.0)
+            Clock.schedule_once(lambda dt: self.show_start_popups(), 1.0)
+        self.check_updates()
 
     def schedule_reminders(self) -> None:
         """Hand the current reminders to the OS so they fire while the app is closed."""

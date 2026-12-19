@@ -1,4 +1,4 @@
 """EMerger: share any UPI payment receipt, tag the expense, see where your money goes."""
 
-__version__ = "0.7.2"
+__version__ = "0.8.0"
 APP_NAME = "EMerger"

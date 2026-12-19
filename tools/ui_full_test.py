@@ -887,9 +887,18 @@ def _():
 # ------------------------------------------------------- back on root
 @step("back on home leaves the app running")
 def _():
-    tap("Home")
-    back()
+    # On a phone, Back on Home moves the app to the background. The desktop
+    # stand-in would let Kivy close the window, which ended the test early.
+    asked = []
+    real = app.platform.move_to_background
+    app.platform.move_to_background = lambda: asked.append(1) or True
+    try:
+        tap("Home")
+        back()
+    finally:
+        app.platform.move_to_background = real
     screen_is("home")
+    assert asked, "Back on home didn't ask to move the app to the background"
 
 
 # ------------------------------------------------------ logout + delete
@@ -913,6 +922,140 @@ def _():
     screen_is("home")
     assert payment_count() == 0
     assert not os.path.exists(app.receipts_dir), "receipt screenshots left behind"
+
+
+# ------------------------------------------------------- update notices
+RELEASE = {"latest_version": "9.9.0", "min_version": "0.0.0",
+           "apk_url": "https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk",
+           "notes": "Faster receipts", "size_mb": 35}
+ROWS = {"mode": "ok"}
+
+
+def release_rows(remote):
+    if ROWS["mode"] == "offline":
+        raise OSError("offline")
+    return [dict(RELEASE)]
+
+
+def update_popup():
+    from emergerpay.ui.update import UpdatePopup
+
+    p = [m for m in modals() if isinstance(m, UpdatePopup)]
+    return p[0] if p else None
+
+
+def toasts():
+    from emergerpay.ui import widgets
+
+    return [t.text for t in getattr(widgets, "_toasts", [])]
+
+
+@step("update check finds a new version", 1.5)
+def _():
+    from emergerpay.core.remote import Remote
+    from emergerpay.core.updates import UpdateChecker
+
+    tap("Home") if app.sm.current != "home" else None
+    for m in modals():
+        m.dismiss(animation=False)
+    app.remote = Remote("https://abcd.supabase.co", "sb_publishable_test")
+    app.updates = UpdateChecker(os.path.join(DATA, "updates"), app.remote, rows=release_rows)
+    app.db.set_setting("update_prompt", "")
+    assert app.check_updates(force=True) is True
+
+
+@step("optional notice: version, what's new, Later; Download opens the APK link")
+def _():
+    p = update_popup()
+    assert p is not None, "no update notice"
+    expect_text("Update available")
+    expect_text("Version 9.9.0 is ready")
+    expect_text("Faster receipts")
+    assert find("Later") is not None
+    shot("13_update_notice")
+    n = len(OPENED)
+    tap("Download update")
+    assert OPENED[n:] == [RELEASE["apk_url"]], OPENED[n:]
+
+
+@step("optional notice only once a day")
+def _():
+    assert update_popup() is None, "notice still open after Download"
+    assert app.show_update_notice() is False
+
+
+@step("required update can't be closed")
+def _():
+    RELEASE["min_version"] = "9.9.0"
+    app.updates.check_now()
+    assert app.show_update_notice() is True
+
+
+@step("required notice: no Later, Back and Download don't close it")
+def _():
+    p = update_popup()
+    shot("14_update_required")
+    expect_text("Please update EMerger")
+    assert find("Later") is None
+    back()
+    tap("Download update")
+    assert update_popup() is p, "required notice closed"
+    p.dismiss(animation=False)
+    RELEASE["min_version"] = "0.0.0"
+
+
+@step("Settings: Check for updates (up to date)", 1.2)
+def _():
+    from emergerpay import __version__
+
+    RELEASE["latest_version"] = __version__
+    tap("Settings")
+    expect_text(f"App version {__version__}")
+    tap("Check for updates")
+
+
+@step("says you have the latest version", 0.2)
+def _():
+    from emergerpay import __version__
+
+    assert any(f"latest version ({__version__})" in t for t in toasts()), toasts()
+    ROWS["mode"] = "offline"
+    tap("Check for updates")
+
+
+@step("offline: says it couldn't check", 1.2)
+def _():
+    pass
+
+
+@step("offline message shown", 0.2)
+def _():
+    assert any("Couldn't check for updates" in t for t in toasts()), toasts()
+    ROWS["mode"] = "ok"
+    RELEASE["latest_version"] = "9.9.1"
+    tap("Check for updates")
+
+
+@step("new version found from Settings: notice opens there", 1.2)
+def _():
+    pass
+
+
+@step("notice shown over Settings")
+def _():
+    p = update_popup()
+    assert p is not None, "no notice from Settings"
+    tap("Later")
+
+
+@step("Later closes it")
+def _():
+    assert update_popup() is None, "notice still open after Later"
+    app.remote = None
+    from emergerpay.core.updates import UpdateChecker
+
+    app.updates = UpdateChecker(os.path.join(DATA, "updates_off"), None)
+    tap("Home")
 
 
 @step("banner on every page that was opened, none on the lock screen")
@@ -947,8 +1090,12 @@ def run(dt):
     Clock.schedule_once(run, delay)
 
 
-Clock.schedule_once(run, 1.5)
+Clock.schedule_once(run, 2.5)   # the daily ad opens 1 s after home; leave room on slow machines
 app.run()
+if steps:
+    failures.append(f"{len(steps)} step(s) never ran (the app closed early): "
+                    + ", ".join(name for name, _, _ in steps))
+    log.append(f"FAIL {len(steps)} step(s) never ran")
 print("\n".join(log))
 print(f"\n{len(log) - len(failures)} steps ok, {len(failures)} failures")
 for f in failures:

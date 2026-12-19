@@ -958,6 +958,13 @@ class SettingsScreen(BaseScreen):
 
         from .. import __version__
 
+        if a.remote is not None:
+            upd = Card()
+            upd.add_widget(txt(f"[b]App version {__version__}[/b]"))
+            check = secondary(text="Check for updates")
+            check.bind(on_release=lambda *_: a.check_updates_now())
+            upd.add_widget(check)
+            b.add_widget(upd)
         b.add_widget(muted(f"EMerger v{__version__} · We never ask for your UPI PIN or bank details.",
                            halign="center"))
 
