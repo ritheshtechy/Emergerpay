@@ -363,6 +363,12 @@ class Storage:
             )
         return self.get_payment(p.id)  # type: ignore[arg-type,return-value]
 
+    def edit_payment(self, payment_id: int, amount: Decimal, payee_id: int, initiated_at: datetime | None) -> None:
+        """The user's own correction of an expense (Edit): amount, who was paid, when."""
+        with self.tx() as c:
+            c.execute("UPDATE payment SET amount=?, payee_id=?, initiated_at=?, synced=0 WHERE id=?",
+                      (str(amount), payee_id, _iso(initiated_at), payment_id))
+
     def set_receipt_path(self, payment_id: int, path: str) -> None:
         with self.tx() as c:
             c.execute("UPDATE payment SET receipt_path=? WHERE id=?", (path, payment_id))

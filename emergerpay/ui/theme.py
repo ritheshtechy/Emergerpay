@@ -1,24 +1,42 @@
-"""Colors and sizes, matching the PRD's palette."""
+"""Colours, sizes and category styles: the 0.0.2 design (deep emerald, warm ivory, a touch of gold)."""
 
 from kivy.metrics import dp, sp
 from kivy.utils import get_color_from_hex as hx
 
-BRAND = hx("#0f6b5c")
-BRAND_DARK = hx("#0b5246")
-BRAND_BG = hx("#e8f5f2")
-INK = hx("#1b1f2a")
-MUTED = hx("#5b6475")
-LINE = hx("#e3e7ee")
-BG = hx("#f4f6f9")
+# Brand and surface
+EMERALD = hx("#0E5A4D")
+DEEP = hx("#0A4137")
+NIGHT = hx("#062B25")
+MIST = hx("#E5F0EC")          # soft emerald background
+TINT = hx("#F3F8F5")
+IVORY = hx("#F8F5EF")         # page background
+GOLD = hx("#C9A25B")
+INK = hx("#14211E")
+INK2 = hx("#5B6A66")          # secondary text
+INK3 = hx("#97A19D")          # hints, inactive
+LINE = hx("#E8E3D8")          # card outlines
+DIVIDER = hx("#F0F4F3")       # between rows
 WHITE = hx("#ffffff")
-WARN = hx("#b45309")
-WARN_BG = hx("#fff7ed")
-DANGER = hx("#b91c1c")
-DANGER_BG = hx("#fde2e2")
-OK = hx("#15803d")
-OK_BG = hx("#dcfce7")
-PENDING = hx("#a16207")
-PENDING_BG = hx("#fef3c7")
+OK = hx("#1E9E6A")            # verified
+OK_BG = hx("#E5F5EC")
+DANGER = hx("#D8503F")
+DANGER_BG = hx("#FBEAE7")
+DANGER_LINE = hx("#F1D3CE")
+AMBER_BG = hx("#FFF6E4")      # insight / takeaway box
+AMBER_INK = hx("#6B4B0E")
+SEG_BG = hx("#E6EDEB")
+TRACK = hx("#EDF2F0")
+
+# Names the rest of the app already uses
+BRAND = EMERALD
+BRAND_DARK = DEEP
+BRAND_BG = MIST
+MUTED = INK2
+BG = IVORY
+WARN = hx("#A86A12")
+WARN_BG = AMBER_BG
+PENDING = hx("#A86A12")
+PENDING_BG = AMBER_BG
 
 STATUS_COLORS = {
     "pending": (PENDING, PENDING_BG),
@@ -26,13 +44,53 @@ STATUS_COLORS = {
     "paid_unverified": (OK, OK_BG),
     "paid_verified": (OK, OK_BG),
     "failed": (DANGER, DANGER_BG),
-    "refunded": (MUTED, LINE),
+    "refunded": (INK2, SEG_BG),
 }
 
-RADIUS = dp(14)
+# Shapes and type
+RADIUS = dp(16)               # buttons, fields
+CARD_RADIUS = dp(20)
+HERO_RADIUS = dp(24)
+SHEET_RADIUS = dp(28)
 PAD = dp(16)
-TAP = dp(52)  # large tap targets (accessibility NFR)
+TAP = dp(52)                  # button height
 FONT = sp(15)
-FONT_SM = sp(13)
+FONT_SM = sp(12.5)
+FONT_XS = sp(11)
 FONT_LG = sp(20)
+FONT_TITLE = sp(22)
 FONT_XL = sp(34)
+FONT_DISPLAY = sp(40)
+
+# Categories: icon, colour, short label (by the default category names).
+CATEGORY_STYLE = {
+    "Food & Dining": ("food", "#D9663F", "Food"),
+    "Groceries": ("cart", "#5E9B57", "Groceries"),
+    "Transport": ("transport", "#3E7CA6", "Transport"),
+    "Fuel": ("fuel", "#8E4A7B", "Fuel"),
+    "Bills & Utilities": ("bolt", "#C9A25B", "Bills"),
+    "Rent": ("house", "#6A4C93", "Rent"),
+    "Shopping": ("bag", "#B7503F", "Shopping"),
+    "Health": ("heart", "#3A9E86", "Health"),
+    "Education": ("school", "#1D3557", "Education"),
+    "Entertainment": ("film", "#C96A92", "Fun"),
+    "Travel": ("plane", "#118AB2", "Travel"),
+    "Business": ("brief", "#264653", "Business"),
+    "EMI / Loan": ("bank", "#7F5539", "EMI / Loan"),
+    "Savings & Investment": ("piggy", "#2A9D8F", "Savings"),
+    "Gifts & Donations": ("gift", "#E76F51", "Gifts"),
+    "Other": ("dots", "#6B7280", "Other"),
+}
+
+
+def cat_style(cat) -> tuple[str, tuple, str]:
+    """(icon name, colour, short label) for a category (None = uncategorized)."""
+    if cat is None:
+        return "tag", INK3, "Uncategorized"
+    icon_name, colour, short = CATEGORY_STYLE.get(cat.name, ("tag", cat.color or "#6B7280", cat.name))
+    return icon_name, hx(colour), short
+
+
+def soft(colour, alpha: float = 0.12) -> tuple:
+    """A pale version of a colour (icon tile backgrounds)."""
+    return (colour[0], colour[1], colour[2], alpha)

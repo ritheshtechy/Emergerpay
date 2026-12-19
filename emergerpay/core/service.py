@@ -327,6 +327,32 @@ class PaymentService:
         cat.is_hidden = True
         self.db.update_category(cat)
 
+    _KEEP = object()
+
+    def edit_expense(self, payment_id: int, *, amount=None, payee_name: str | None = None,
+                     when: datetime | None = None, category_id=_KEEP, note: str | None = None) -> Payment:
+        """Correct an expense (Edit in its details): only the given fields change."""
+        p = self._get(payment_id)
+        amt = parse_amount(amount) if amount is not None else p.amount
+        payee_id = p.payee_id
+        if payee_name is not None:
+            name = " ".join(payee_name.split())[:99]
+            if not name and not is_valid_vpa(p.payee_vpa):
+                raise ValueError("Enter who you paid")
+            if name and name != (p.payee_name or ""):
+                if is_valid_vpa(p.payee_vpa):
+                    self.db.upsert_payee(p.payee_vpa, name)        # same UPI ID, better name
+                else:
+                    key = f"cash:{name.lower()}" if p.upi_app == "Cash" else f"receipt:{name.lower()}"
+                    payee_id = self.db.upsert_payee(key, name).id  # type: ignore[assignment]
+        self.db.edit_payment(p.id, amt, payee_id, when or p.initiated_at)  # type: ignore[arg-type]
+        if category_id is not self._KEEP or note is not None:
+            exp = self.db.get_expense(p.id)  # type: ignore[arg-type]
+            cid = (exp.category_id if exp else None) if category_id is self._KEEP else category_id
+            self.categorize(p.id, cid, note=(exp.note if exp else "") if note is None else note,  # type: ignore[arg-type]
+                            tags=exp.tags if exp else None)
+        return self._get(p.id)  # type: ignore[arg-type]
+
     def delete_expense(self, payment_id: int) -> None:
         """Remove an expense added by mistake, with its receipt screenshot."""
         import os
