@@ -68,10 +68,27 @@ PY
 
 mkdir -p bin      # not in git: missing on a fresh copy
 
+# Install exactly the SDK parts this app is built with. Left to itself, buildozer picks
+# the newest build tools (sometimes a preview that doesn't install) and then fails with
+# "Aidl not found". Runs once the SDK has been downloaded (after the first try on a new machine).
+ensure_sdk() {
+  local sdk="$HOME/.buildozer/android/platform/android-sdk"
+  local sm="$sdk/tools/bin/sdkmanager"
+  [ -x "$sm" ] || return 0
+  if [ ! -d "$sdk/build-tools/34.0.0" ] || [ ! -d "$sdk/platforms/android-34" ] || [ ! -d "$sdk/platform-tools" ]; then
+    echo "Installing Android build tools 34.0.0 and platform 34..."
+    yes | "$sm" --sdk_root="$sdk" "platform-tools" "platforms;android-34" "build-tools;34.0.0" > bin/sdk-install.log 2>&1 || true
+  fi
+  if [ -d "$sdk/build-tools/34.0.0" ] && [ -d "$sdk/platforms/android-34" ]; then
+    export APP_ANDROID_SKIP_UPDATE=True      # have what we need: don't look for "newer"
+  fi
+}
+
 # Gradle's packaging step sometimes fails once and works on the next try.
 ok=""
 for try in 1 2 3; do
   patch_p4a
+  ensure_sdk
   if buildozer android release < <(yes) > "bin/release-build.log" 2>&1; then ok=1; break; fi
   echo "build try $try failed (see bin/release-build.log), retrying..." >&2
 done
