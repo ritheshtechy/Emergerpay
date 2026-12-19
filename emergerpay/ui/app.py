@@ -25,11 +25,9 @@ from ..core.storage import Storage
 from ..platform import get_platform
 from . import theme as T
 from .i18n import set_language
-from .screens import (
-    BudgetsScreen, CategoriesScreen, DetailScreen, HistoryScreen, HomeScreen, InsightsScreen, LockScreen,
-    PayeesScreen, ResultScreen, SettingsScreen, StatusCheckScreen,
-)
-from .receipt_import import ImportScreen
+from .pages import PAGES
+from .screens import BudgetsScreen, CategoriesScreen, LockScreen, PayeesScreen, ResultScreen, StatusCheckScreen
+from .tabs import HistoryScreen, HomeScreen, InsightsScreen, SettingsScreen
 from .widgets import toast
 
 log = logging.getLogger("emergerpay")
@@ -174,9 +172,9 @@ class EMergerPayApp(App):
         # Screens are built the first time they're opened, so the app opens fast.
         self.sm = LazyScreenManager({
             "lock": LockScreen, "home": HomeScreen, "status_check": StatusCheckScreen,
-            "result": ResultScreen, "history": HistoryScreen, "detail": DetailScreen,
+            "result": ResultScreen, "history": HistoryScreen,
             "insights": InsightsScreen, "categories": CategoriesScreen, "budgets": BudgetsScreen,
-            "payees": PayeesScreen, "settings": SettingsScreen, "import": ImportScreen,
+            "payees": PayeesScreen, "settings": SettingsScreen, **PAGES,
         }, transition=SlideTransition(duration=0.18))
         Window.bind(on_keyboard=self._on_key)
         return self.sm
@@ -388,22 +386,58 @@ class EMergerPayApp(App):
         if getattr(item, "error", "") and not item.image_path and not item.text:
             toast(item.error, duration=4)
             return
-        scr = self.sm.get_screen("import")
-        self.go("import", root=True)
-        scr.load(item.image_path, item.text)
+        from .receipt_import import ReceiptSheet
+
+        self.go("home", root=True)
+        Clock.schedule_once(lambda dt: ReceiptSheet(image_path=item.image_path, shared_text=item.text,
+                                                    read=True).open(), 0.15)
+
+    def open_add_menu(self) -> None:
+        """The + button: Add from receipt or Cash expense."""
+        from .sheets import AddMenu
+
+        if not self.locked:
+            AddMenu().open()
 
     def open_cash(self) -> None:
-        """'Cash expense' popup: amount, what it was for, category."""
-        from ..core.receipt import ReceiptData
+        """'Cash expense' sheet: amount, what it was for, category."""
+        from .sheets import CashSheet
+
+        if not self.locked:
+            CashSheet().open()
+
+    def open_import(self) -> None:
+        """'Add from receipt' sheet with 'Choose a payment screenshot'."""
         from .receipt_import import ReceiptSheet
 
         if not self.locked:
-            ReceiptSheet(ReceiptData(), cash=True).open()
+            ReceiptSheet().open()
 
-    def open_import(self) -> None:
-        scr = self.sm.get_screen("import")
-        scr.image_path, scr.shared_text = None, ""
-        self.go("import")
+    def open_search(self) -> None:
+        self.go("history", root=True)
+        self.sm.get_screen("history").focus_search()
+
+    def refresh_current(self) -> None:
+        """Redraw the screen on show (after a sheet saved or deleted something)."""
+        scr = self.sm.current_screen
+        if scr is not None and hasattr(scr, "refresh") and self.sm.current != "lock":
+            scr.refresh()
+
+    def after_saved(self, p, spent_before) -> None:
+        """Budget alerts (category and the overall monthly budget), then redraw."""
+        from ..core.insights import monthly_budget_alert, monthly_summary
+
+        if p and p.initiated_at:
+            month = month_key(p.initiated_at)
+            msgs = list(budget_alerts(self.db, month, p.category_id))
+            if month == month_key(self.svc.now()):
+                msg = monthly_budget_alert(self.db, month, spent_before, monthly_summary(self.db, month).total)
+                if msg:
+                    msgs.append(msg)
+            for msg in msgs[:2]:
+                toast(msg, duration=4)
+                self.platform.notify("Budget alert", msg)
+        self.refresh_current()
 
     def check_open_payments(self) -> None:
         """Ask about payments still waiting for a status (left over from earlier versions)."""
@@ -456,7 +490,7 @@ class EMergerPayApp(App):
 
         def done(saved):
             cur = self.sm.current
-            if cur in ("home", "detail", "result", "history"):
+            if cur in ("home", "result", "history"):
                 self.sm.get_screen(cur).refresh()
             if not saved and cur == "home":
                 return
@@ -474,8 +508,10 @@ class EMergerPayApp(App):
             toast("Saved")
 
     def open_detail(self, payment_id: int) -> None:
+        from .sheets import DetailSheet
+
         self.detail_id = payment_id
-        self.go("detail")
+        DetailSheet(payment_id).open()
 
     # ------------------------------------------------------------ settings
     def _apply_font(self) -> None:
@@ -499,7 +535,7 @@ class EMergerPayApp(App):
         self.db.set_setting("language", code)
         set_language(code)
         toast("Language changes apply fully after restarting the app")
-        self.go(self.sm.current, root=True)
+        self.sm.current_screen.on_pre_enter()      # redraw this page; keep the way back
 
     def export(self, fmt: str, span: str) -> None:
         now = self.svc.now()

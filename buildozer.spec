@@ -6,14 +6,14 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,ttf,txt
 source.exclude_dirs = tests,tools,bin,.buildozer,.git,emergerpay/server,android,website,docs,site,supabase
 source.exclude_patterns = emergerpay/assets/fonts/NotoSansTamil-Regular.ttf
-version = 0.0.1
+version = 0.0.2
 
 # Pillow: receipt screenshots and PDF export. (ReportLab's p4a recipe downloads from a non-GitHub host.)
 requirements = python3,kivy==2.3.1,pillow,plyer,pyjnius,android,certifi
 
 icon.filename = %(source.dir)s/emergerpay/assets/icon.png
 presplash.filename = %(source.dir)s/emergerpay/assets/presplash.png
-android.presplash_color = #0f6b5c
+android.presplash_color = #062B25
 orientation = portrait
 fullscreen = 0
 

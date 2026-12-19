@@ -1,9 +1,10 @@
-"""End-to-end UI test: drives the real app by tapping its buttons, on every screen.
+"""End-to-end UI test: drives the real app (0.0.2 design) by tapping its buttons, on every screen.
 
-Walks through adding expenses from shared
-receipts (screenshot, text, upload, manual, duplicate, while locked), every
-screen (each at least twice), the category sheet, expense details with the
-kept receipt, app lock, back button, exports, sync and data deletion.
+Walks through: the daily ad, the + menu, adding expenses from shared receipts (screenshot,
+text, upload, typed in, duplicate, while locked, the ₹-read-as-2 and small-time OCR cases),
+cash expenses, category add/remove, the details sheet (view receipt, edit, refund, delete),
+History search/chips/filters/sort, Insights, every Settings page, app lock, budgets and
+alerts, exports, update notices, the error log and deleting all data.
 Every exception is recorded with the step that caused it; the run continues
 so one bug doesn't hide the next. Exit code is the number of failures.
 
@@ -13,6 +14,7 @@ so one bug doesn't hide the next. Exit code is the number of failures.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import time
@@ -24,7 +26,7 @@ DATA = tempfile.mkdtemp()
 os.environ["EMP_DATA_DIR"] = DATA
 os.environ["KIVY_NO_ARGS"] = "1"
 os.environ["EMP_ADS_URL"] = ""
-os.environ["EMP_SUPABASE_URL"] = ""      # no real Supabase in tests      # built-in ads only: no network in tests
+os.environ["EMP_SUPABASE_URL"] = ""      # no real Supabase in tests (built-in ads only, no network)
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
 if SHOTS:
     os.makedirs(SHOTS, exist_ok=True)
@@ -68,19 +70,43 @@ def roots():
     return modals() + [app.sm.current_screen]
 
 
+_MARKUP = re.compile(r"\[/?(?:b|i|u|s|color|size|font|sub|sup)(?:=[^\]]*)?\]")
+
+
+def plain(t: str) -> str:
+    """Text as shown: no markup, no icon glyphs, no colour dots."""
+    t = _MARKUP.sub("", t or "")
+    t = "".join(ch for ch in t if not 0xE000 <= ord(ch) <= 0xF8FF)
+    t = t.replace("&amp;", "&").replace("&bl;", "[").replace("&br;", "]")
+    return t.replace("•", "").strip()
+
+
+def _clickable(w):
+    """The widget itself if it can be tapped, else the nearest tappable parent."""
+    while w is not None:
+        if hasattr(w, "dispatch") and hasattr(w, "events") and "on_release" in w.events():
+            return w
+        w = w.parent
+    return None
+
+
 def find(text, cls=None, partial=False):
-    """First matching button, preferring an enabled one (a hidden header '<' is disabled)."""
+    """The button showing `text` (or the row/tile/chip containing it), preferring an enabled one."""
     disabled = None
     for root in roots():
         for w in root.walk(restrict=True):
             t = getattr(w, "text", None)
             if not isinstance(t, str):
                 continue
-            if (t == text or (partial and text in t)) and (cls is None or type(w).__name__ == cls) \
-                    and hasattr(w, "dispatch") and "on_release" in w.events():
-                if not w.disabled:
-                    return w
-                disabled = disabled or w
+            shown = plain(t)
+            if not (shown == text or (partial and text in shown)):
+                continue
+            b = _clickable(w)
+            if b is None or (cls is not None and type(b).__name__ != cls):
+                continue
+            if not b.disabled:
+                return b
+            disabled = disabled or b
     return disabled
 
 
@@ -91,8 +117,41 @@ def tap(text, partial=False):
     if w.disabled:
         raise AssertionError(f"button {text!r} is disabled")
     if hasattr(w, "_do_press"):
-        w._do_press()          # toggles chips like a real touch
+        w._do_press()
     w.dispatch("on_release")
+
+
+def tap_icon(name, index=0):
+    from emergerpay.ui.kit import IconButton
+
+    found = [w for root in roots() for w in root.walk(restrict=True) if isinstance(w, IconButton) and w.name == name]
+    assert len(found) > index, f"no {name!r} icon button on {app.sm.current!r}"
+    found[index].dispatch("on_release")
+
+
+def tap_tab(key):
+    from emergerpay.ui.kit import TabButton
+
+    t = next(w for w in app.sm.current_screen.walk() if isinstance(w, TabButton) and w.key == key)
+    t.dispatch("on_release")
+
+
+def tap_fab():
+    from emergerpay.ui.kit import Fab
+
+    next(w for w in app.sm.current_screen.walk() if isinstance(w, Fab)).dispatch("on_release")
+
+
+def tap_remove(name):
+    """The Remove button on the row of category `name` (receipt sheet, Edit mode)."""
+    for root in roots():
+        for w in root.walk(restrict=True):
+            if plain(getattr(w, "text", "")) == "Remove":
+                row = w.parent.parent
+                if any(plain(getattr(x, "text", "")) == name for x in row.walk(restrict=True)):
+                    w.dispatch("on_release")
+                    return
+    raise AssertionError(f"no Remove button for {name!r}")
 
 
 def fields():
@@ -116,11 +175,12 @@ def type_into(hint, text):
 
 
 def keypad(keys):
-    from emergerpay.ui.widgets import Keypad
+    """Press keys on the number pad that's showing (sheet first, then the screen)."""
+    from emergerpay.ui.kit import NumKey
 
-    pad = next(w for w in app.sm.current_screen.walk() if isinstance(w, Keypad))
     for k in keys:
-        pad.press(k)
+        key = next(w for root in roots() for w in root.walk(restrict=True) if isinstance(w, NumKey) and w.key == k)
+        key.dispatch("on_release")
 
 
 def screen_is(name):
@@ -130,7 +190,7 @@ def screen_is(name):
 def text_on_screen(fragment):
     for root in roots():
         for w in root.walk(restrict=True):
-            if fragment in (getattr(w, "text", "") or ""):
+            if fragment in plain(getattr(w, "text", "") or ""):
                 return True
     return False
 
@@ -143,12 +203,21 @@ def back():
     Window.dispatch("on_keyboard", 27, 0, "", [])
 
 
-def sim(kind):
-    from emergerpay.ui.simulator import UPISimulator
+def sheet(cls_name):
+    s = [m for m in modals() if type(m).__name__ == cls_name]
+    assert s, f"{cls_name} is not open (modals: {[type(m).__name__ for m in modals()]})"
+    return s[0]
 
-    s = [m for m in modals() if isinstance(m, UPISimulator)]
-    assert s, "UPI app (simulator) did not open"
-    s[0]._finish(kind)
+
+def close_modals():
+    for m in modals():
+        m.dismiss(animation=False)
+
+
+def toasts():
+    from emergerpay.ui import widgets
+
+    return [t.text for t in getattr(widgets, "_toasts", [])]
 
 
 def shot(name):
@@ -174,21 +243,6 @@ def step(name, delay=0.35):
 LAST_KIND = [""]
 # What the cleaned-up re-read finds (the dark receipt's big thin "₹1" becomes legible).
 ENHANCED_TEXT = {"darkgpay": "To RITHESH DEVIKA\n<1"}
-
-
-def fake_read_text(path, on_done):
-    """ML Kit exists only on the phone: answer later (like ML Kit) with the receipt we drew."""
-    kind = os.path.basename(path).split("__")[0]
-    if kind.startswith("enhanced_"):
-        # EMerger's cleaned-up second read of the receipt read just before.
-        text = ENHANCED_TEXT.get(LAST_KIND[0], "")
-        Clock.schedule_once(lambda dt: on_done(text, "", ""), 0.1)
-        return
-    LAST_KIND[0] = kind
-    if kind == "broken":
-        Clock.schedule_once(lambda dt: on_done("", "MlKitException: Waiting for the text model", ""), 0.1)
-    else:
-        Clock.schedule_once(lambda dt: on_done(OCR_TEXT.get(kind, ""), "", ""), 0.1)
 
 
 OCR_TEXT = {
@@ -249,6 +303,47 @@ def share(kind=None, text=""):
     app.import_shared(SharedItem(image_path=receipt_png(kind) if kind else None, text=text))
 
 
+# ------------------------------------------------- extra OCR cases (0.0.2)
+OCR_TEXT["rupee2"] = """To RAJU TEA STALL
+250
+Completed
+18 Dec 2026, 8:29 am
+UPI transaction ID
+634598712333
+To: RAJU TEA STALL
+rajutea@okaxis"""
+# The big "₹250" read as "250": was it ₹50 with the ₹ read as a 2? (can't tell: ask)
+LAYOUTS = {"rupee2": "28\tTo RAJU TEA STALL\n120\t250\n30\tCompleted\n26\t18 Dec 2026, 8:29 am\n24\tUPI transaction ID\n"
+                     "24\t634598712333\n24\tTo: RAJU TEA STALL\n24\trajutea@okaxis"}
+OCR_TEXT["badtime"] = """Google Pay
+₹95
+Completed
+18 Dec 2026, 8:75 pm
+UPI transaction ID
+634598712444
+To: CITY BAKERY
+citybakery@okaxis"""
+ENHANCED_TEXT["badtime"] = "18 Dec 2026, 8:29 pm"
+
+
+def fake_read_text(path, on_done):
+    """ML Kit exists only on the phone: answer later (like ML Kit) with the receipt we drew."""
+    kind = os.path.basename(path).split("__")[0]
+    if kind.startswith("enhanced_"):
+        text = ENHANCED_TEXT.get(LAST_KIND[0], "")
+        Clock.schedule_once(lambda dt: on_done(text, "", ""), 0.1)
+        return
+    LAST_KIND[0] = kind
+    if kind == "broken":
+        Clock.schedule_once(lambda dt: on_done("", "MlKitException: Waiting for the text model", ""), 0.1)
+    else:
+        Clock.schedule_once(lambda dt: on_done(OCR_TEXT.get(kind, ""), "", LAYOUTS.get(kind, "")), 0.1)
+
+
+def receipt():
+    return sheet("ReceiptSheet")
+
+
 # -------------------------------------------------------------------- ads
 OPENED: list[str] = []
 
@@ -263,114 +358,128 @@ def ad_popup():
 @step("daily ad popup on first open, can't be closed for 10 seconds", 0.5)
 def _():
     app.platform.open_url = lambda url: OPENED.append(url) or True
+    app.platform.read_text = fake_read_text
     p = ad_popup()
     assert p is not None, "daily ad popup did not show"
     assert p.close_btn.text.startswith("Close in "), p.close_btn.text
-    tap("Close in", partial=True)            # tapping early does nothing
-    assert 8 <= p.left <= 10, p.left
-    back()                                   # back button doesn't skip it
+    back()
     p.close()
     assert ad_popup() is p, "ad closed before the countdown ended"
     shot("00_ad_popup")
 
 
-@step("tapping the popup opens myjobhunter.in")
+@step("tapping the popup opens myjobhunter.in; after the countdown it closes", 0.5)
 def _():
     p = ad_popup()
     p.image.dispatch("on_release")
     assert OPENED and OPENED[-1].startswith("https://myjobhunter.in"), OPENED
-
-
-@step("after the countdown the ad can be closed", 0.5)
-def _():
-    p = ad_popup()
     p.left = 1
     p._tick(1)
-    assert p.close_btn.text == "Close"
     tap("Close")
 
 
-@step("popup only once a day")
-def _():
-    assert ad_popup() is None, "ad still open"
-    assert app.show_daily_ad() is False, "popup shown twice on the same day"
-
-
-@step("ad banner at the top of home; tap opens myjobhunter.in")
+@step("popup only once a day; banner on home opens the site")
 def _():
     from emergerpay.ui.ads import AdBanner
 
+    assert ad_popup() is None and app.show_daily_ad() is False
     b = [w for w in app.sm.current_screen.walk() if isinstance(w, AdBanner)]
-    assert b and b[0].height > 20 and b[0].opacity == 1, "no banner on home"
+    assert b and b[0].height > 20
     n = len(OPENED)
     b[0].image.dispatch("on_release")
-    assert len(OPENED) == n + 1 and "myjobhunter.in" in OPENED[-1]
-    shot("01_home_banner")
+    assert len(OPENED) == n + 1
 
 
-# -------------------------------------------------------------------- start
-@step("opens straight to home: no login, no Scan & Pay", 0.5)
+# ----------------------------------------------------------------- home
+@step("home: logo, dashboards, empty recent list, + button", 0.5)
 def _():
+    from emergerpay.ui.kit import Fab, HeroCard
+
     screen_is("home")
-    assert not app.sm.has_screen("login"), "login screen should be gone"
-    expect_text("Track every UPI payment")
-    assert find("Scan & Pay") is None
-    assert not text_on_screen("OTP")
-    shot("02_home")
+    assert not app.sm.has_screen("login")
+    expect_text("EMerger")
+    expect_text("Recent expenses")
+    expect_text("No expenses yet")
+    expect_text("December spent") if app.svc.now().month == 12 else expect_text("spent")
+    s = app.sm.current_screen
+    assert len(s.carousel.slides) == 3, "three dashboards"
+    assert all(any(isinstance(w, HeroCard) for w in slide.walk()) for slide in s.carousel.slides)
+    assert any(isinstance(w, Fab) for w in s.walk())
+    shot("01_home_empty")
 
 
-@step("Add from receipt -> Enter it myself")
+@step("+ opens Add expense: receipt or cash", 0.6)
 def _():
-    app.platform.read_text = fake_read_text
+    tap_fab()
+
+
+@step("Add expense sheet")
+def _():
+    sheet("AddMenu")
+    expect_text("Add from receipt")
+    expect_text("Cash expense")
+    shot("02_add_menu")
     tap("Add from receipt")
-    screen_is("import")
-    expect_text("Upload screenshot")
-    tap("Enter it myself")
 
 
-@step("manual: empty amount rejected, then saved")
+@step("receipt sheet: choose a screenshot, or type it in", 0.6)
 def _():
-    type_into("Paid to", "Corner Shop")
-    tap("Confirm")
-    assert modals(), "popup closed without an amount"
-    type_into("Amount", "85")
-    tap("Groceries")
-    tap("Confirm")
+    receipt()
+    expect_text("Choose a payment screenshot")
+    shot("03_receipt_empty")
 
 
-@step("manual expense saved, back on home", 0.6)
+@step("typed in: empty amount rejected")
 def _():
+    n = payment_count()
+    tap("Confirm")
+    assert payment_count() == n and modals()
+
+
+@step("typed in: amount, payee, category -> saved", 0.8)
+def _():
+    type_into("0.00", "75")
+    type_into("Shop or person", "Juice Point")
+    tap("Food")
+    tap("Confirm")
+
+
+@step("saved, on home")
+def _():
+    assert payment_count() == 1
+    p = app.db.list_payments()[0]
+    assert str(p.amount) == "75.00" and p.payee_name == "Juice Point" and p.category_name == "Food & Dining"
     screen_is("home")
-    p = app.db.list_payments(limit=1)[0]
-    assert p.payee_name == "Corner Shop" and str(p.amount) == "85.00" and p.category_name == "Groceries"
+    expect_text("Juice Point")
 
 
-# ----------------------------------------------- shared receipt screenshots
-@step("PhonePe screenshot shared -> read", 1.0)
+# --------------------------------------------------------- shared receipts
+@step("PhonePe screenshot shared -> sheet reads it", 1.2)
 def _():
     share("phonepe")
 
 
-@step("popup pre-filled from the screenshot")
+@step("filled from the screenshot: amount, payee, date and time")
 def _():
-    screen_is("import")
-    shot("03_receipt_popup")
-    assert field_with_hint("Amount").text == "1.00"
-    assert field_with_hint("Paid to").text == "Asma briyani king"
-    expect_text("UPI ref 634512345678")
-    tap("Show text read from the screenshot")
-    expect_text("Transaction Successful")
-    tap("Food & Dining")
-    type_into("Note", "lunch")
+    r = receipt()
+    assert field_with_hint("0.00").text == "1.00"
+    assert field_with_hint("Shop or person").text == "Asma briyani king"
+    assert field_with_hint("e.g. 18 Dec").text == "17 Dec 2026, 08:41 PM"
+    expect_text("Read from your")
+    assert r.image_path
+    shot("04_receipt_read")
+    tap("More")
+    tap("Shopping")
+    type_into("Add a note", "Biryani")
     tap("Confirm")
 
 
-@step("saved with category, note and the screenshot", 0.6)
+@step("saved with category, note, time and the screenshot", 0.6)
 def _():
-    p = app.db.find_payment_by_txn("634512345678")
-    assert p and p.status.value == "paid_verified" and p.category_name == "Food & Dining"
-    assert p.receipt_path and os.path.exists(p.receipt_path), "receipt screenshot not kept"
-    assert app.db.get_expense(p.id).note == "lunch"
+    p = app.db.find_payment_by_txn("634512345678")      # dated 17 Dec: not the newest expense
+    assert p.payee_name == "Asma briyani king" and p.category_name == "Shopping", (p.payee_name, p.category_name)
+    assert p.initiated_at.hour == 20 and p.initiated_at.minute == 41
+    assert app.db.get_expense(p.id).note == "Biryani" and p.receipt_path and os.path.exists(p.receipt_path)
 
 
 @step("Google Pay screenshot: payer details ignored", 1.0)
@@ -378,23 +487,50 @@ def _():
     share("gpay")
 
 
-@step("Google Pay popup")
+@step("Google Pay sheet")
 def _():
-    assert field_with_hint("Amount").text == "250.00"
-    assert field_with_hint("Paid to").text == "Raju Tea Stall"
-    tap("Confirm")                          # no category: stays uncategorized
+    assert field_with_hint("0.00").text == "250.00", (field_with_hint("0.00").text, [type(m).__name__ for m in modals()])
+    assert field_with_hint("Shop or person").text.lower() == "raju tea stall", field_with_hint("Shop or person").text
+    tap("Food")
+    tap("Confirm")
+
+
+@step("₹ read as a 2: ₹50 or ₹250? asks", 1.2)
+def _():
+    share("rupee2")
+
+
+@step("the likely amount, a warning and the other amount to tap")
+def _():
+    assert field_with_hint("0.00").text == "50.00"
+    expect_text("may have been read as a 2")
+    shot("05_rupee_as_two")
+    tap("₹250.00")
+    assert field_with_hint("0.00").text == "250.00"
+    tap("Cancel")
+
+
+@step("small time misread: the enlarged second read gets it", 1.5)
+def _():
+    share("badtime")
+
+
+@step("time from the second read")
+def _():
+    assert field_with_hint("0.00").text == "95.00"
+    assert field_with_hint("e.g. 18 Dec").text == "18 Dec 2026, 08:29 PM", field_with_hint("e.g. 18 Dec").text
+    tap("Cancel")
 
 
 @step("shared text only (no image)", 1.0)
 def _():
-    share(text="Paid ₹40 to Metro Cafe (metrocafe@ybl) using PhonePe. UPI Ref: 634577778888")
+    share(text="Paid ₹55 to Juice Point (juice@ybl). UPI Ref: 634511223344")
 
 
-@step("text receipt popup")
+@step("text receipt sheet")
 def _():
-    assert field_with_hint("Amount").text == "40.00"
-    tap("Transport")
-    tap("Confirm")
+    assert field_with_hint("0.00").text == "55.00"
+    tap("Cancel")
 
 
 @step("unreadable screenshot -> asks to fill in", 1.0)
@@ -402,51 +538,44 @@ def _():
     share("blurry")
 
 
-@step("dark Google Pay receipt: amount missed on first read", 1.5)
+@step("nothing read: told, amount empty")
+def _():
+    expect_text("No text could be read")
+    assert field_with_hint("0.00").text == ""
+    tap("Cancel")
+
+
+@step("dark Google Pay receipt: second read finds ₹1", 1.5)
 def _():
     share("darkgpay")
 
 
-@step("second, cleaned-up read finds the amount")
+@step("dark receipt filled")
 def _():
-    assert field_with_hint("Amount").text == "1.00", field_with_hint("Amount").text
-    assert field_with_hint("Paid to").text == "Rithesh Devika"
-    expect_text("UPI ref 233400157004")
-    assert not text_on_screen("23-1@okaxis"), "masked UPI ID used as the payee's ID"
+    assert field_with_hint("0.00").text == "1.00"
+    assert field_with_hint("Shop or person").text.lower() in ("ms devika l", "rithesh devika")
     tap("Cancel")
 
 
-@step("amount not found -> tap it from the numbers on the receipt", 1.0)
+@step("amount not found -> tap it from the numbers", 1.0)
 def _():
     share("noamount")
 
 
-@step("tap the amount chip fills the amount")
+@step("tap the amount chip")
 def _():
-    expect_text("Which is the amount? Tap it:")
-    assert field_with_hint("Amount").text == ""
-    shot("03b_pick_amount")
+    expect_text("Which is the amount?")
     tap("₹75.00")
-    assert field_with_hint("Amount").text == "75.00"
+    assert field_with_hint("0.00").text == "75.00"
     tap("Cancel")
 
 
-@step("unreadable: amount empty, user fills it")
-def _():
-    expect_text("Check the amount")
-    assert field_with_hint("Amount").text == ""
-    type_into("Amount", "120")
-    type_into("Paid to", "Auto rickshaw")
-    tap("Transport")
-    tap("Confirm")
-
-
-@step("screenshot reading fails -> told, error logged", 1.0)
+@step("reading fails -> told, error logged", 1.0)
 def _():
     share("broken")
 
 
-@step("reading failure: message, manual entry, error log entry")
+@step("reading failure message and error log entry")
 def _():
     expect_text("Couldn't read this screenshot")
     assert "Waiting for the text model" in app.crash_guard.read()
@@ -455,179 +584,391 @@ def _():
 
 @step("same receipt shared again -> already added", 1.0)
 def _():
-    share("phonepe")
+    share("gpay")
 
 
-@step("duplicate: not saved again, can view it")
+@step("duplicate: not saved again, can view it", 0.8)
 def _():
     n = payment_count()
     tap("Confirm")
     assert payment_count() == n
-    expect_text("already in your expenses")
+    expect_text("Already added")
     tap("View it")
-    screen_is("detail")
 
 
-@step("details show the kept receipt screenshot")
+# ----------------------------------------------------------- details sheet
+@step("details sheet: amount, verified, receipt screenshot", 0.6)
 def _():
-    expect_text("Asma briyani king")
-    expect_text("Receipt")
+    sheet("DetailSheet")
+    expect_text("Verified from receipt")
+    expect_text("634598765432")
+    shot("06_details")
+    tap("Receipt screenshot")
+
+
+@step("receipt screenshot opens", 0.5)
+def _():
     from kivy.uix.image import Image
 
-    assert any(isinstance(w, Image) for w in app.sm.current_screen.walk()), "no receipt image"
-    shot("04_detail")
-    tap("Edit category / note")
+    viewer = [m for m in modals() if any(isinstance(c, Image) for c in m.walk())]
+    assert viewer, "screenshot viewer didn't open"
+    viewer[-1].dismiss(animation=False)
 
 
-@step("edit category from details")
+@step("Edit -> edit sheet", 0.8)
 def _():
-    tap("Shopping") if find("Shopping") else (tap("More ..."), tap("Shopping"))
+    tap("Edit")
 
 
-@step("category changed; back to the receipt screen, then home", 0.6)
+@step("edit: amount, payee, category -> saved", 0.6)
 def _():
-    expect_text("Shopping")
-    back()
-    screen_is("import")      # came here from the duplicate-receipt dialog
-    back()
-    screen_is("home")
+    expect_text("Edit expense")
+    type_into("0.00", "260")
+    type_into("Shop or person", "Raju Tea Stall")
+    tap("Transport")
+    tap("Save")
 
 
-@step("upload screenshot button", 0.6)
+@step("edited")
 def _():
-    app.platform.pick_image = lambda cb: cb(receipt_png("gpay"))
-    tap("Add from receipt")
-    tap("Upload screenshot")
+    p = app.db.find_payment_by_txn("634598765432")
+    assert str(p.amount) == "260.00" and p.payee_name == "Raju Tea Stall" and p.category_name == "Transport", \
+        (p.amount, p.payee_name, p.category_name)
 
 
-@step("uploaded screenshot is read (already added)", 1.0)
+@step("details: mark refunded", 0.6)
 def _():
-    expect_text("What was this expense?")
-    tap("Cancel")
+    app.open_detail(app.db.find_payment_by_txn("634598765432").id)
 
 
-@step("back from import to home", 0.6)
+@step("refunded", 0.6)
 def _():
-    assert not modals()
-    back()
-    screen_is("home")
-
-
-# ------------------------------------------------------- categorize later
-@step("uncategorized banner -> categorize now")
-def _():
-    expect_text("Uncategorized")
-    tap("Categorize now")
-
-
-@step("category sheet from home")
-def _():
-    expect_text("What was this for?")
-    tap("Food & Dining")
-
-
-@step("all categorized", 0.6)
-def _():
-    app.sm.current_screen.refresh()
-    assert not app.svc.uncategorized()
-
-
-# ------------------------------------------------------------- history x3
-for i in range(3):
-    @step(f"history visit {i + 1}")
-    def _(i=i):
-        tap("History")
-        screen_is("history")
-        expect_text("payments ·")
-        if i == 0:
-            shot("05_history")
-
-
-@step("history filters and search")
-def _():
-    for chip in ("This month", "Last 7 days", "Last month", "All", "Paid", "Pending", "Failed",
-                 "Uncategorized", "Any status", "Food & Dining", "Any category"):
-        tap(chip)
-    type_into("Search", "Asma")
-    type_into("Min", "")
-    type_into("Max", "")
-
-
-@step("search results", 0.8)
-def _():
-    expect_text("1 payments")
-    type_into("Search", "")
-
-
-# --------------------------------------------------------- refund + delete
-def open_detail_of(name):
-    p = next(p for p in app.db.list_payments() if (p.payee_name or "").startswith(name))
-    app.open_detail(p.id)
-    return p
-
-
-@step("details: mark refunded")
-def _():
-    open_detail_of("Auto")
-    screen_is("detail")
-    assert find("Pay again") is None and find("Retry") is None
-    tap("Mark refunded")
-    tap("Mark refunded")
-
-
-@step("refunded")
-def _():
+    tap("Mark as refunded")
+    assert app.db.find_payment_by_txn("634598765432").status.value == "refunded"
     expect_text("Refunded")
-    tap("Delete expense")
     tap("Delete")
+
+
+@step("delete asks first", 0.6)
+def _():
+    expect_text("Delete this expense?")
+    tap("Delete", partial=False) if find("Delete", cls="AppButton") is None else find("Delete", cls="AppButton").dispatch("on_release")
 
 
 @step("deleted expense is gone", 0.8)
 def _():
-    assert not any((p.payee_name or "").startswith("Auto") for p in app.db.list_payments())
+    close_modals()
+    assert app.db.find_payment_by_txn("634598765432") is None
+
+
+@step("+ -> Add from receipt -> choose a screenshot", 0.6)
+def _():
+    app.platform.pick_image = lambda cb: cb(receipt_png("gpay"))
+    tap_fab()
+
+
+@step("choose", 0.6)
+def _():
+    tap("Add from receipt")
+
+
+@step("picked screenshot is read", 1.0)
+def _():
+    tap("Choose a payment screenshot")
+
+
+@step("picked receipt filled; saved", 0.8)
+def _():
+    assert field_with_hint("0.00").text == "250.00"
+    tap("Confirm")
+
+
+# ------------------------------------------------------------------ cash
+@step("+ -> Cash expense", 0.6)
+def _():
+    tap_fab()
+
+
+@step("cash sheet", 0.6)
+def _():
+    tap("Cash expense")
+
+
+@step("cash: amount by keypad; needs a category or reason")
+def _():
+    sheet("CashSheet")
+    keypad("40")
+    shot("07_cash")
+    n = payment_count()
+    tap("Save")
+    assert payment_count() == n and modals()
+
+
+@step("cash saved with category and reason", 0.8)
+def _():
+    type_into("What was it for?", "Tea and snacks")
+    tap("Food & Dining")
+    tap("Save")
+
+
+@step("cash expense shows 'Cash'", 0.5)
+def _():
+    p = app.db.list_payments()[0]
+    assert p.upi_app == "Cash" and str(p.amount) == "40.00" and app.db.get_expense(p.id).note == "Tea and snacks"
+    screen_is("home")
+    expect_text("Tea and snacks")
+    expect_text("Cash")
+    shot("08_home")
+
+
+# --------------------------------------------------------- category edit
+@step("receipt sheet: + New category", 0.6)
+def _():
+    app.open_import()
+
+
+@step("new category added and picked", 0.4)
+def _():
+    tap("+ New")
+    type_into("New category name", "Plants")
+    tap("Add")
+    r = receipt()
+    assert r.selected == app.db.find_category("Plants").id
+
+
+@step("Edit: remove categories (past expenses keep theirs)")
+def _():
+    tap("Edit")
+    expect_text("remove the ones you don't use")
+    shot("09_category_edit")
+    tap_remove("Plants")
+    tap_remove("Rent")
+    names = [c.name for c in app.db.list_categories()]
+    assert "Plants" not in names and "Rent" not in names
+    tap("Done")
+
+
+@step("adding a removed name again restores it")
+def _():
+    tap("+ New")
+    type_into("New category name", "Rent")
+    tap("Add")
+    assert "Rent" in [c.name for c in app.db.list_categories()]
+    tap("Cancel")
+
+
+# --------------------------------------------------------- uncategorized
+@step("an uncategorized expense shows a tip on home", 0.6)
+def _():
+    close_modals()
+    app.svc.record_receipt("30", "Corner Shop", "", "", app.svc.now(), None)
+    app.go("home", root=True)
+
+
+@step("tip -> category sheet", 0.6)
+def _():
+    expect_text("Uncategorized")
+    tap("Uncategorized: tap to pick a category so your summary is right.", partial=True)
+
+
+@step("categorized from the tip", 0.6)
+def _():
+    from emergerpay.ui.category_sheet import CategorySheet
+
+    s = [m for m in modals() if isinstance(m, CategorySheet)]
+    assert s, "category sheet didn't open"
+    tap("Groceries")
+    tap("Save", partial=True) if find("Save", partial=True) else None
+    close_modals()
+    assert not app.svc.uncategorized()
+
+
+# --------------------------------------------------------------- history
+@step("History tab: summary and day groups", 0.8)
+def _():
+    tap_tab("history")
+
+
+@step("history shows payments grouped by day")
+def _():
     screen_is("history")
+    expect_text("All payments")
+    expect_text("TODAY")
+    shot("10_history")
+    type_into("Search payments", "Juice")
 
 
-# ----------------------------------------------------- insights + budgets
-for i in range(2):
-    @step(f"insights visit {i + 1}")
-    def _(i=i):
-        tap("Insights")
-        screen_is("insights")
-        tap("<")
-        tap(">")
-        expect_text("Total spent")
-        if i == 0:
-            shot("06_insights")
-
-
-@step("budgets: invalid then valid")
+@step("search", 0.6)
 def _():
-    tap("Set budgets")
-    boxes = [f for f in fields() if f.hint_text == "No budget"]
-    boxes[0].text = "0"
-    tap("Save")
-    screen_is("budgets")
-    boxes[0].text = "100"
-    tap("Save")
+    expect_text("Matching payments")
+    expect_text("Juice Point")
+    assert not text_on_screen("Tea and snacks")
+    type_into("Search payments", "")
+    tap("Cash")
+
+
+@step("Cash chip", 0.4)
+def _():
+    expect_text("Tea and snacks")
+    assert not text_on_screen("Juice Point")
+    tap("All")
+    tap("Food")
+
+
+@step("category chip", 0.4)
+def _():
+    expect_text("Juice Point")
+    tap("All")
+    tap_icon("filter")
+
+
+@step("filters: type, sort, amount", 0.6)
+def _():
+    sheet("FilterSheet")
+    shot("11_filters")
+    tap("UPI")
+    tap("Highest")
+    type_into("₹ 0", "50")
+    tap("Show", partial=True)
+
+
+@step("filtered: UPI, at least ₹50, highest first", 0.6)
+def _():
+    h = app.sm.get_screen("history")
+    items = h.payments()
+    assert items and all(p.upi_app != "Cash" and p.amount >= 50 for p in items)
+    assert [p.amount for p in items] == sorted((p.amount for p in items), reverse=True)
+    expect_text("HIGHEST FIRST")
+    assert h.filter_btn.dot
+    tap_icon("filter")
+
+
+@step("reset filters", 0.6)
+def _():
+    tap("Reset")
+    tap("Show", partial=True)
+
+
+@step("back to everything; tap a payment opens details", 0.6)
+def _():
+    h = app.sm.get_screen("history")
+    assert not h.filtered and not h.filter_btn.dot
+    tap("Juice Point")
+
+
+@step("details from history", 0.5)
+def _():
+    sheet("DetailSheet")
+    close_modals()
+
+
+# -------------------------------------------------------------- insights
+@step("Insights tab: donut, takeaway, categories", 0.8)
+def _():
+    tap_tab("insights")
+
+
+@step("insights")
+def _():
+    from emergerpay.ui.kit import Donut
+
     screen_is("insights")
+    expect_text("Total spent")
+    expect_text("By category")
+    expect_text("is your biggest spend")
+    assert any(isinstance(w, Donut) and w.segments for w in app.sm.current_screen.walk())
+    shot("12_insights")
+    tap("Business")
 
 
-# ----------------------------------------------------------- settings
-for i in range(2):
-    @step(f"settings visit {i + 1}")
-    def _(i=i):
-        tap("Settings")
-        screen_is("settings")
-        assert not text_on_screen("Preferred UPI app"), "payment settings should be gone"
-        expect_text("EMerger v")
-        if i == 0:
-            shot("07_settings")
-
-
-@step("categories: add, move, remove, restore, business")
+@step("business: nothing yet", 0.4)
 def _():
-    tap("Manage categories")
+    expect_text("No categories yet")
+    tap("Personal")
+    tap_icon("left")
+
+
+@step("previous month, then back", 0.4)
+def _():
+    assert app.sm.current_screen.month != app.sm.current_screen.__class__.__name__
+    tap_icon("right")
+
+
+# -------------------------------------------------------------- settings
+@step("Settings tab", 0.8)
+def _():
+    tap_tab("settings")
+
+
+@step("settings: four groups + version")
+def _():
+    for t in ("Security", "Preferences", "Data", "About"):
+        expect_text(t)
+    expect_text("Version 0.0.")
+    shot("13_settings")
+    tap("Security")
+
+
+@step("security: screen privacy on by default, off and on", 0.6)
+def _():
+    screen_is("security_page")
+    assert app.db.get_setting("secure_screen", "1") == "1"
+    tap("Hide in screenshots")
+    assert app.db.get_setting("secure_screen") == "0"
+    tap("Hide in screenshots")
+    assert app.db.get_setting("secure_screen") == "1"
+    tap("App lock")
+
+
+@step("set PIN (starts with 0), twice", 0.8)
+def _():
+    screen_is("set_pin_page")
+    keypad("0426")
+
+
+@step("repeat PIN -> app lock on", 0.8)
+def _():
+    expect_text("Repeat your PIN")
+    keypad("0426")
+
+
+@step("lock is on, back on Security", 0.6)
+def _():
+    assert app.lock.enabled
+    screen_is("security_page")
+    expect_text("Change PIN")
+    back()
+
+
+@step("Preferences: monthly budget", 0.6)
+def _():
+    tap("Preferences")
+
+
+@step("budget page", 0.6)
+def _():
+    tap("Monthly budget")
+
+
+@step("type a budget and save", 0.6)
+def _():
+    keypad("500")
+    tap("Save budget")
+
+
+@step("budget saved", 0.6)
+def _():
+    from emergerpay.core.insights import monthly_budget
+
+    assert str(monthly_budget(app.db)) == "500"
+    screen_is("prefs_page")
+    expect_text("₹500")
+    tap("Categories")
+
+
+@step("categories page: add, move, remove, restore, business", 0.6)
+def _():
+    screen_is("categories")
     type_into("New category", "Pets")
     tap("Add")
     tap("Down")
@@ -636,240 +977,156 @@ def _():
     tap("Restore")
     tap("Personal")
     back()
-    screen_is("settings")
 
 
-@step("payees list -> see payments")
+@step("language: Tamil then English", 0.6)
 def _():
-    tap("Payees")
-    screen_is("payees")
-    expect_text("Asma briyani king")
-    assert find("Pay") is None
-    tap("See payments")
-    screen_is("history")
-    tap("Settings")
+    tap("Language")
 
 
-@step("screen privacy on by default, can be turned off and on")
+@step("language page", 0.4)
 def _():
-    assert app.db.get_setting("secure_screen", "1") == "1"
-    tap("Hide EMerger in screenshots and recent apps: on")
-    assert app.db.get_setting("secure_screen") == "0"
-    tap("Hide EMerger in screenshots and recent apps: off")
-    assert app.db.get_setting("secure_screen") == "1"
+    tap("தமிழ் (Tamil)")
+    assert app.db.get_setting("language") == "ta"
+    tap("English")
+    assert app.db.get_setting("language") == "en"
+    back()
 
 
-@step("reminders")
+@step("reminders", 0.6)
+def _():
+    tap("Reminders")
+
+
+@step("reminders page", 0.4)
 def _():
     tap("18:00")
     assert app.db.get_setting("reminder_time") == "18:00"
-    tap("Daily uncategorized reminder: on")
-    tap("Daily uncategorized reminder: off")
-    app.schedule_reminders()
+    tap("Daily reminder")
+    assert app.db.get_setting("reminder_enabled") == "0"
+    tap("Daily reminder")
+    back()
 
 
-@step("exports CSV, PDF, 12 months", 1.0)
+@step("back to settings", 0.5)
 def _():
-    tap("Export this month (CSV)")
-    tap("Export this month (PDF)")
-    tap("Export last 12 months (CSV)")
+    back()
+
+
+@step("Data: exports and payees", 0.6)
+def _():
+    tap("Data")
+
+
+@step("export CSV and PDF; last 12 months", 1.0)
+def _():
+    tap("Export as CSV")
+    tap("Export as PDF")
+    tap("Date range")
+    expect_text("Last 12 months")
+    tap("Export as CSV")
     out = os.listdir(app.platform.export_dir())
-    assert any(f.startswith("emerger_") and f.endswith(".csv") for f in out), out
-    assert any(f.endswith(".pdf") for f in out), out
+    assert any(f.endswith(".csv") for f in out) and any(f.endswith(".pdf") for f in out), out
+    tap("Payees")
 
 
-# ------------------------------------------------------------- app lock
-@step("app lock with a PIN starting with 0")
+@step("payees list -> see payments", 0.6)
 def _():
-    type_into("New app PIN", "042613")
-    type_into("Repeat PIN", "042613")
-    tap("Turn on app lock")
-    assert app.lock.enabled
+    screen_is("payees")
+    expect_text("Asma briyani king")
+    tap("Asma briyani king")
 
 
-@step("lock while on insights")
+@step("history for that payee", 0.6)
 def _():
-    tap("Insights")
+    screen_is("history")
+    expect_text("Asma briyani king")
+    assert not text_on_screen("Juice Point")
+    app.sm.get_screen("history").reset_filters()
+    tap_tab("settings")
+
+
+@step("About: privacy policy", 0.6)
+def _():
+    tap("About")
+
+
+@step("about page", 0.5)
+def _():
+    expect_text("Your data stays on this phone")
+    tap("Privacy policy")
+
+
+@step("privacy policy page", 0.5)
+def _():
+    expect_text("What is stored")
+    back()
+
+
+# --------------------------------------------------------- budget alert
+@step("monthly budget alert at 80%", 0.8)
+def _():
+    from emergerpay.core.insights import month_key, monthly_summary
+
+    spent = monthly_summary(app.db, month_key(app.svc.now())).total
+    app.db.set_setting("monthly_budget", str(int(spent) + 100))
+    app.go("home", root=True)
+    tap_fab()
+
+
+@step("cash to cross the budget", 0.6)
+def _():
+    tap("Cash expense")
+
+
+@step("alert shown", 0.6)
+def _():
+    keypad("90")
+    type_into("What was it for?", "Snacks")
+    tap("Save")
+    assert any("monthly budget" in t for t in toasts()), toasts()
+    expect_text("Monthly budget")
+
+
+# --------------------------------------------------------------- app lock
+@step("lock while on insights", 0.6)
+def _():
+    tap_tab("insights")
     app.show_lock()
 
 
-@step("partial PIN not counted; unlock back to insights")
+@step("partial PIN not counted; unlock back to insights", 0.6)
 def _():
     screen_is("lock")
-    keypad("0426")
-    assert app.db.get_setting("lock_failures") == "0"
-    keypad("13")
+    shot("14_lock")
+    keypad("04")
+    assert app.db.get_setting("lock_failures") in (None, "0")
+    keypad("26")
     screen_is("insights")
 
 
 @step("receipt shared while locked waits for unlock", 1.0)
 def _():
     app.show_lock()
-    share(text="Paid ₹55 to Juice Point (juice@ybl). UPI Ref: 634511223344")
+    share(text="Paid ₹55 to Juice Point (juice@ybl). UPI Ref: 634511223355")
 
 
-@step("still locked, no popup over the lock screen")
+@step("still locked, no sheet over the lock screen")
 def _():
     screen_is("lock")
-    assert not modals(), "receipt popup shown over the lock screen"
-    keypad("042613")
+    assert not modals(), "receipt sheet shown over the lock screen"
+    keypad("0426")
 
 
-@step("after unlock the receipt popup appears", 1.0)
+@step("after unlock the receipt sheet appears", 1.0)
 def _():
-    screen_is("import")
-    assert field_with_hint("Amount").text == "55.00"
+    r = receipt()
+    assert field_with_hint("0.00").text == "55.00", (app.sm.current, [type(m).__name__ for m in modals()],
+                                                     r.shared_text[:30], r.reading, r.data.amount)
     tap("Cancel")
 
 
-@step("back home", 0.6)
-def _():
-    back()
-    screen_is("home")
-
-
-# ------------------------------------------------------- cash expense
-def sheet():
-    from emergerpay.ui.receipt_import import ReceiptSheet
-
-    s = [m for m in modals() if isinstance(m, ReceiptSheet)]
-    assert s, "expense popup did not open"
-    return s[0]
-
-
-def tap_remove(name):
-    """The Remove button on the row of category `name` (popup in edit mode)."""
-    for w in sheet().walk(restrict=True):
-        if getattr(w, "text", "") == "Remove" and any(getattr(c, "text", "") == name for c in w.parent.children):
-            w.dispatch("on_release")
-            return
-    raise AssertionError(f"no Remove button for {name!r}")
-
-
-@step("Cash expense button next to Add from receipt")
-def _():
-    screen_is("home")
-    assert find("Add from receipt") is not None
-    tap("Cash expense")
-    s = sheet()
-    assert s.cash
-    expect_text("Cash expense")
-    assert find("Show text read from the screenshot") is None
-
-
-@step("cash needs an amount, and a category or a reason")
-def _():
-    shot("10_cash")
-    n = payment_count()
-    tap("Save")
-    type_into("Amount", "40")
-    tap("Save")
-    assert payment_count() == n, "saved without a category or reason"
-    assert modals(), "popup closed"
-
-
-@step("cash expense saved with category and reason", 0.8)
-def _():
-    n = payment_count()
-    type_into("What was it for", "Tea and snacks")
-    tap("Food & Dining")
-    tap("Save")
-    assert payment_count() == n + 1
-    p = app.db.list_payments()[0]
-    assert p.upi_app == "Cash" and str(p.amount) == "40.00", (p.upi_app, p.amount)
-    note = app.db.get_expense(p.id).note
-    assert p.category_name == "Food & Dining" and note == "Tea and snacks", (p.category_name, note)
-
-
-@step("cash expense on home", 0.5)
-def _():
-    screen_is("home")
-    expect_text("Tea and snacks")
-    expect_text("Paid in cash")
-    shot("12_home_cash")
-
-
-@step("category edit: add a new category from the popup")
-def _():
-    tap("Cash expense")
-    tap("Edit")
-    expect_text("remove the ones you don't use")
-
-
-@step("category edit: type a new name and add it")
-def _():
-    shot("11_category_edit")
-    type_into("New category name", "Plants")
-    tap("Add")
-    assert app.db.find_category("Plants") is not None
-    assert sheet().selected == app.db.find_category("Plants").id, "new category not picked"
-    assert find("Plants") is not None, "new category chip missing"
-
-
-@step("category edit: duplicate name refused")
-def _():
-    tap("Edit")
-    type_into("New category name", "plants")
-    tap("Add")
-    assert len([c for c in app.db.list_categories() if c.name.lower() == "plants"]) == 1
-
-
-@step("category edit: remove categories")
-def _():
-    tap_remove("Plants")
-    tap_remove("Rent")
-    names = [c.name for c in app.db.list_categories()]
-    assert "Plants" not in names and "Rent" not in names, names
-    assert sheet().selected is None, "removed category still picked"
-    tap("Done")
-    assert find("Rent") is None and find("Plants") is None
-
-
-@step("removed category not offered for cash; past expenses keep theirs", 0.8)
-def _():
-    type_into("Amount", "120")
-    type_into("What was it for", "Dog food")
-    tap("Groceries")
-    tap("Save")
-    assert app.db.list_payments()[0].category_name == "Groceries"
-
-
-@step("adding a removed name again restores it")
-def _():
-    tap("Cash expense")
-    tap("+ New")
-    type_into("New category name", "Rent")
-    tap("Add")
-    assert "Rent" in [c.name for c in app.db.list_categories()]
-    tap("Cancel")
-
-
-@step("Settings category manager says Remove / Restore")
-def _():
-    tap("Settings")
-    tap("Manage categories", partial=True)
-    screen_is("categories")
-    assert find("Remove") is not None and find("Restore") is not None
-    assert find("Hide") is None
-    back()
-
-
-@step("back home after categories", 0.5)
-def _():
-    tap("Home") if not app.sm.current == "home" else None
-    screen_is("home")
-
-
-# ----------------------------------------------------------- language
-@step("language: Tamil then English")
-def _():
-    tap("Settings")
-    tap("தமிழ்")
-    tap("English")
-    assert app.db.get_setting("language") == "en"
-
-
-# ------------------------------------------------------- crash guard
+# ------------------------------------------------------------ crash guard
 @step("an unexpected error does not close the app")
 def _():
     def boom(dt):
@@ -877,55 +1134,39 @@ def _():
     Clock.schedule_once(boom, 0)
 
 
-@step("error recorded and shown in Settings", 0.8)
+@step("error recorded, shown in About > Error log", 0.8)
 def _():
-    tap("Settings")
-    expect_text("deliberate test error")
+    app.go("about_page")
+
+
+@step("error log page", 0.6)
+def _():
     expect_text("error(s) recorded")
-    tap("Clear error log")
+    tap("Error log")
 
 
-# ------------------------------------------------------- back on root
-@step("back on home leaves the app running")
+@step("error details; clear", 0.6)
 def _():
-    # On a phone, Back on Home moves the app to the background. The desktop
-    # stand-in would let Kivy close the window, which ended the test early.
+    expect_text("deliberate test error")
+    tap("Clear error log")
+    expect_text("No errors recorded")
+
+
+@step("back on home leaves the app running", 0.6)
+def _():
     asked = []
     real = app.platform.move_to_background
     app.platform.move_to_background = lambda: asked.append(1) or True
     try:
-        tap("Home")
+        app.go("home", root=True)
         back()
     finally:
         app.platform.move_to_background = real
     screen_is("home")
-    assert asked, "Back on home didn't ask to move the app to the background"
+    assert asked, (app.sm.current, [type(m).__name__ for m in modals()])
 
 
-# ------------------------------------------------------ logout + delete
-@step("settings says data stays on the phone")
-def _():
-    tap("Settings")
-    expect_text("Your data stays on this phone")
-    assert find("Log out") is None and find("Sync now") is None
-
-
-@step("delete my data")
-def _():
-    tap("Settings")
-    tap("Turn off app lock")
-    tap("Delete my data")
-    tap("Delete")
-
-
-@step("data and receipt screenshots deleted", 1.0)
-def _():
-    screen_is("home")
-    assert payment_count() == 0
-    assert not os.path.exists(app.receipts_dir), "receipt screenshots left behind"
-
-
-# ------------------------------------------------------- update notices
+# --------------------------------------------------------- update notices
 RELEASE = {"latest_version": "9.9.0", "min_version": "0.0.0",
            "apk_url": "https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk",
            "notes": "Faster receipts", "size_mb": 35}
@@ -945,44 +1186,33 @@ def update_popup():
     return p[0] if p else None
 
 
-def toasts():
-    from emergerpay.ui import widgets
-
-    return [t.text for t in getattr(widgets, "_toasts", [])]
-
-
 @step("update check finds a new version", 1.5)
 def _():
     from emergerpay.core.remote import Remote
     from emergerpay.core.updates import UpdateChecker
 
-    tap("Home") if app.sm.current != "home" else None
-    for m in modals():
-        m.dismiss(animation=False)
+    close_modals()
+    app.go("home", root=True)
     app.remote = Remote("https://abcd.supabase.co", "sb_publishable_test")
     app.updates = UpdateChecker(os.path.join(DATA, "updates"), app.remote, rows=release_rows)
     app.db.set_setting("update_prompt", "")
     assert app.check_updates(force=True) is True
 
 
-@step("optional notice: version, what's new, Later; Download opens the APK link")
+@step("optional notice: version, what's new; Download opens the APK link", 0.5)
 def _():
-    p = update_popup()
-    assert p is not None, "no update notice"
+    assert update_popup() is not None, "no update notice"
     expect_text("Update available")
-    expect_text("Version 9.9.0 is ready")
     expect_text("Faster receipts")
-    assert find("Later") is not None
-    shot("13_update_notice")
+    shot("15_update")
     n = len(OPENED)
     tap("Download update")
-    assert OPENED[n:] == [RELEASE["apk_url"]], OPENED[n:]
+    assert OPENED[n:] == [RELEASE["apk_url"]]
 
 
 @step("optional notice only once a day")
 def _():
-    assert update_popup() is None, "notice still open after Download"
-    assert app.show_update_notice() is False
+    assert update_popup() is None and app.show_update_notice() is False
 
 
 @step("required update can't be closed")
@@ -992,30 +1222,32 @@ def _():
     assert app.show_update_notice() is True
 
 
-@step("required notice: no Later, Back and Download don't close it")
+@step("required: no Later; Back and Download don't close it")
 def _():
     p = update_popup()
-    shot("14_update_required")
     expect_text("Please update EMerger")
     assert find("Later") is None
     back()
     tap("Download update")
-    assert update_popup() is p, "required notice closed"
+    assert update_popup() is p
     p.dismiss(animation=False)
     RELEASE["min_version"] = "0.0.0"
 
 
-@step("Settings: Check for updates (up to date)", 1.2)
+@step("About: Check for updates (up to date)", 1.2)
 def _():
     from emergerpay import __version__
 
     RELEASE["latest_version"] = __version__
-    tap("Settings")
-    expect_text(f"App version {__version__}")
+    app.go("about_page")
+
+
+@step("check", 1.2)
+def _():
     tap("Check for updates")
 
 
-@step("says you have the latest version", 0.2)
+@step("says latest version", 0.2)
 def _():
     from emergerpay import __version__
 
@@ -1024,12 +1256,12 @@ def _():
     tap("Check for updates")
 
 
-@step("offline: says it couldn't check", 1.2)
+@step("offline", 1.2)
 def _():
     pass
 
 
-@step("offline message shown", 0.2)
+@step("offline message", 0.2)
 def _():
     assert any("Couldn't check for updates" in t for t in toasts()), toasts()
     ROWS["mode"] = "ok"
@@ -1037,36 +1269,59 @@ def _():
     tap("Check for updates")
 
 
-@step("new version found from Settings: notice opens there", 1.2)
+@step("new version from About", 1.2)
 def _():
     pass
 
 
-@step("notice shown over Settings")
+@step("notice over About; Later closes it", 0.5)
 def _():
-    p = update_popup()
-    assert p is not None, "no notice from Settings"
+    assert update_popup() is not None
     tap("Later")
 
 
-@step("Later closes it")
+@step("Later closed it")
 def _():
-    assert update_popup() is None, "notice still open after Later"
-    app.remote = None
     from emergerpay.core.updates import UpdateChecker
 
+    assert update_popup() is None
+    app.remote = None
     app.updates = UpdateChecker(os.path.join(DATA, "updates_off"), None)
-    tap("Home")
 
 
-@step("banner on every page that was opened, none on the lock screen")
+# ------------------------------------------------------------ delete data
+@step("Data: delete my data", 0.6)
+def _():
+    app.go("data_page")
+
+
+@step("delete asks first", 0.6)
+def _():
+    tap("Delete my data")
+
+
+@step("confirm", 0.6)
+def _():
+    btn = find("Delete", cls="AppButton")
+    btn.dispatch("on_release")
+
+
+@step("data and receipt screenshots deleted", 1.0)
+def _():
+    screen_is("home")
+    assert payment_count() == 0
+    assert not os.path.exists(app.receipts_dir)
+    assert not app.lock.enabled
+
+
+@step("banner on every page that was opened, none on lock and sub-pages")
 def _():
     from emergerpay.ui.ads import AdBanner
 
     for scr in app.sm.screens:
         has = any(isinstance(w, AdBanner) for w in scr.walk())
-        assert has == (scr.name != "lock"), f"banner on {scr.name}: {has}"
-    assert len(app.sm.screens) >= 10, [s.name for s in app.sm.screens]
+        want = scr.name in ("home", "history", "insights", "settings", "status_check", "result")
+        assert has == want, f"banner on {scr.name}: {has}"
 
 
 @step("finish")

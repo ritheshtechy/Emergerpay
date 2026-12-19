@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
-from .upi import VPA_RE, parse_amount
+from .upi import VPA_RE, format_inr, parse_amount
 
 _VPA_ANY = re.compile(r"[A-Za-z0-9][A-Za-z0-9.\-_]{1,255}@[A-Za-z][A-Za-z0-9.\-]{1,63}")
 # "rs"/"inr" only as whole words ("Transfers 2" is not Rs 2).
@@ -69,19 +69,47 @@ _NOISE_NAME = re.compile(
     r"bhim|debited|from|powered|split|view|details|history|help|support|₹|rs\.?)\b", re.I)
 
 _MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec"
+# Times are small text and often misread: "8.29", "8;29", "829 pm", "B:29", "8:2g", "arn" for "am".
+# Digits may come out as look-alike letters; the separator may be missing (then am/pm is required).
+_TD = r"[0-9OoIlSBZ|]"
+_TIME_RX = (rf"({_TD}{{1,2}})\s*([:.;,]?)\s*({_TD}[0-9OoIlSBZgq|])"
+            r"\s*((?:[ap]\s?\.?\s?(?:m|rn|n)\.?)(?![a-z]))?")
 _DATE_PATTERNS = [
     # 08:41 pm on 16 Dec 2026
-    (re.compile(rf"(\d{{1,2}}):(\d{{2}})\s*([ap]\.?m\.?)?\s*(?:on|,)?\s*(\d{{1,2}})\s+({_MONTHS})[a-z]*,?\s+(\d{{4}})",
-                re.I), "tdmy"),
+    (re.compile(rf"{_TIME_RX}\s*(?:on|,)?\s*(\d{{1,2}})\s+({_MONTHS})[a-z]*,?\s+(\d{{4}})", re.I), "tdmy"),
     # 16 Dec 2026, 8:41 pm | 16 December 2026 at 08:41 PM | 16 Dec 2026 08:41
-    (re.compile(rf"(\d{{1,2}})\s+({_MONTHS})[a-z]*,?\s+(\d{{4}})(?:,?\s*(?:at)?\s*(\d{{1,2}}):(\d{{2}})\s*([ap]\.?m\.?)?)?",
-                re.I), "dmy"),
+    (re.compile(rf"(\d{{1,2}})\s+({_MONTHS})[a-z]*,?\s+(\d{{4}})(?:,?\s*(?:at|·|\|)?\s*{_TIME_RX})?", re.I), "dmy"),
     # Dec 16, 2026, 8:41 PM
-    (re.compile(rf"({_MONTHS})[a-z]*\s+(\d{{1,2}}),?\s+(\d{{4}})(?:,?\s*(?:at)?\s*(\d{{1,2}}):(\d{{2}})\s*([ap]\.?m\.?)?)?",
-                re.I), "mdy"),
+    (re.compile(rf"({_MONTHS})[a-z]*\s+(\d{{1,2}}),?\s+(\d{{4}})(?:,?\s*(?:at|·|\|)?\s*{_TIME_RX})?", re.I), "mdy"),
     # 16/12/2026 08:41 or 16-12-2026
-    (re.compile(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:,?\s*(\d{1,2}):(\d{2})\s*([ap]\.?m\.?)?)?", re.I), "nnum"),
+    (re.compile(rf"(\d{{1,2}})[/\-.](\d{{1,2}})[/\-.](\d{{4}})(?:,?\s*{_TIME_RX})?", re.I), "nnum"),
 ]
+_TIME_DIGITS = str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1", "|": "1", "S": "5", "B": "8", "Z": "2",
+                              "g": "9", "q": "9"})
+
+
+def _read_time(hh, sep, mm, ap) -> tuple[int, int] | None:
+    """(hour, minute) from a time as read, or None if it isn't a believable time."""
+    if hh is None or mm is None:
+        return None
+    hh, mm = hh.translate(_TIME_DIGITS), mm.translate(_TIME_DIGITS)
+    if not (hh.isdigit() and mm.isdigit()):
+        return None
+    if not sep and not ap:
+        return None                       # "1229" without ":" or am/pm: not clearly a time
+    h, m = int(hh), int(mm)
+    if m > 59:
+        return None
+    if ap:
+        if not 1 <= h <= 12:
+            return None
+        pm = ap.strip().lower().startswith("p")
+        h = h % 12 + (12 if pm else 0)
+    elif h > 23:
+        return None
+    return h, m
+
+
 _MONTH_NUM = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
                                           "nov", "dec"], start=1)}
 
@@ -99,6 +127,8 @@ class ReceiptData:
     amount_from: str = ""            # "size" (tallest number) or "text" (text rules)
     candidates: list[Decimal] = field(default_factory=list)   # other amounts seen, best first
     notes: list[str] = field(default_factory=list)
+    time_read: bool = True           # False: no believable time on the receipt (date only / misread)
+    amount_unsure: bool = False      # True: the big "₹" may have been read as a "2"
 
     @property
     def usable(self) -> bool:
@@ -121,42 +151,77 @@ def _to_amount(s: str) -> Decimal | None:
         return None
 
 
-def _hour(h: str, ampm: str | None) -> int:
-    hour = int(h)
-    if ampm:
-        pm = ampm.lower().startswith("p")
-        hour = hour % 12 + (12 if pm else 0)
-    return hour
-
-
 def parse_when(text: str) -> datetime | None:
+    return parse_when_checked(text)[0]
+
+
+def parse_when_checked(text: str) -> tuple[datetime | None, bool]:
+    """(date and time, whether a believable time was read).
+
+    Looks at every date on the receipt (both reads of the screenshot) and takes
+    the first one with a believable time; otherwise the first date, at 00:00.
+    """
+    found: list[tuple[int, datetime, bool]] = []
     for rx, kind in _DATE_PATTERNS:
-        m = rx.search(text)
-        if not m:
-            continue
-        g = m.groups()
-        try:
-            if kind == "dmy":
-                d, mon, y, hh, mm, ap = g
-                month = _MONTH_NUM[mon[:3].lower()]
-            elif kind == "tdmy":
-                hh, mm, ap, d, mon, y = g
-                month = _MONTH_NUM[mon[:3].lower()]
-            elif kind == "mdy":
-                mon, d, y, hh, mm, ap = g
-                month = _MONTH_NUM[mon[:3].lower()]
+        for m in rx.finditer(text or ""):
+            g = m.groups()
+            try:
+                if kind == "dmy":
+                    d, mon, y, hh, sep, mm, ap = g
+                    month = _MONTH_NUM[mon[:3].lower()]
+                elif kind == "tdmy":
+                    hh, sep, mm, ap, d, mon, y = g
+                    month = _MONTH_NUM[mon[:3].lower()]
+                elif kind == "mdy":
+                    mon, d, y, hh, sep, mm, ap = g
+                    month = _MONTH_NUM[mon[:3].lower()]
+                else:
+                    d, month, y, hh, sep, mm, ap = g
+                    month = int(month)
+                day = datetime(int(y), month, int(d))
+            except (ValueError, KeyError):
+                continue
+            t = _read_time(hh, sep, mm, ap)
+            if t is not None:
+                found.append((m.start(), day.replace(hour=t[0], minute=t[1]), True))
             else:
-                d, month, y, hh, mm, ap = g
-                month = int(month)
-            return datetime(int(y), month, int(d), _hour(hh, ap) if hh else 0, int(mm) if mm else 0)
-        except (ValueError, KeyError):
-            continue
-    return None
+                found.append((m.start(), day, False))
+    if not found:
+        return None, False
+    with_time = [f for f in found if f[2]]
+    if with_time:
+        return min(with_time, key=lambda f: f[0])[1], True
+    return min(found, key=lambda f: f[0])[1], False
+
+
+def settle_when(when: datetime | None, time_read: bool, now: datetime) -> tuple[datetime | None, str]:
+    """Sanity-check the date and time read from a receipt against the current time.
+
+    Returns (when to use, note for the user or "").
+    """
+    if when is None:
+        return None, ""
+    if time_read and when.date() == now.date() and when > now + timedelta(minutes=10):
+        earlier = when - timedelta(hours=12)       # "pm" read for "am"
+        if earlier.date() == now.date() and earlier <= now + timedelta(minutes=10):
+            return earlier, ""
+        time_read = False                           # a time later than now: misread
+    if not time_read:
+        if when.date() == now.date():
+            return now.replace(second=0, microsecond=0), \
+                "Couldn't read the time on the receipt, so the current time is used. Change it if needed."
+        return when.replace(hour=12, minute=0), \
+            "Couldn't read the time on the receipt; please check the date and time."
+    return when, ""
 
 
 def _amount_from_layout(layout: str) -> Decimal | None:
+    return _layout_amount_line(layout)[0]
+
+
+def _layout_amount_line(layout: str) -> tuple[Decimal | None, str]:
     """The tallest amount-like line: on every UPI receipt the amount is the biggest text."""
-    best: tuple[int, Decimal] | None = None
+    best: tuple[int, Decimal, str] | None = None
     heights = []
     for row in (layout or "").splitlines():
         h_s, _, line = row.partition("\t")
@@ -168,20 +233,80 @@ def _amount_from_layout(layout: str) -> Decimal | None:
         line = _fix_ocr_amount(line.strip())
         if not line or _TIME.search(line) or _TWELVE.search(line) or _masked_line(line):
             continue
-        m = _AMOUNT_LINE.match(line)
+        m = _AMOUNT_LINE.match(line) or _SPACED_TWO.match(line)
         if not m or len(m.group(1).replace(",", "").split(".")[0]) > 7:
             continue
         amt = _to_amount(m.group(1))
         if amt is not None and (best is None or h > best[0]):
-            best = (h, amt)
+            best = (h, amt, line)
     if best is None or not heights:
-        return None
+        return None, ""
     # Only trust it if it really stands out (bigger than ordinary text).
     typical = sorted(heights)[len(heights) // 2]
-    return best[1] if best[0] >= typical * 1.4 else None
+    return (best[1], best[2]) if best[0] >= typical * 1.4 else (None, "")
+
+
+# ---------------------------------------------------------------- "₹" read as "2"
+# The text reader sometimes reads the big "₹" as the digit 2: "₹150" -> "2150",
+# "₹1" -> "21", or "2 150" with a gap. UPI apps always show the ₹ there, so a big
+# amount without any ₹-like sign that starts with 2 is checked against other clues.
+_SPACED_TWO = re.compile(r"^\s*2\s+([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:/-|[>✓✔.]|only)?\s*$")
+
+
+def _grouping_ok(int_part: str) -> bool:
+    """Written like a real rupee amount? Apps write 1,000 and more with commas."""
+    if "," not in int_part:
+        return len(int_part) <= 3
+    return bool(re.fullmatch(r"\d{1,2}(?:,\d{2})*,\d{3}", int_part) or re.fullmatch(r"\d{1,3}(?:,\d{3})+", int_part))
+
+
+def rupee_read_as_two(line: str, others: set[Decimal] | frozenset = frozenset()):
+    """For a big amount line with no ₹ sign: was a leading "2" really the ₹?
+
+    Returns (best, other, unsure) or None when the line isn't such a case.
+    others: amounts written elsewhere on the receipt with a ₹ sign.
+    """
+    m = _SPACED_TWO.match(line or "")
+    if m:                                   # "2 150": a separate "2" before the amount is the ₹
+        b = _to_amount(m.group(1))
+        return (b, _to_amount("2" + m.group(1)), False) if b else None
+    m = _AMOUNT_LINE.match(line or "")
+    if not m or not re.match(r"^\s*2", line):
+        return None                         # has a ₹-like sign, or doesn't start with 2
+    tok = m.group(1)
+    rest = tok[1:]
+    a = _to_amount(tok)
+    b = _to_amount(rest) if rest[:1].isdigit() else None
+    if a is None or b is None or b == 0:
+        return None
+    if b in others and a not in others:
+        return b, a, False
+    if a in others and b not in others:
+        return a, b, False
+    ok_a, ok_b = _grouping_ok(tok.split(".")[0]), _grouping_ok(rest.split(".")[0])
+    if ok_b and not ok_a:                   # "2150": ₹2,150 would have a comma, so it's ₹150
+        return b, a, False
+    if ok_a and not ok_b:
+        return a, b, False
+    return b, a, True                       # can't tell ("250"): the ₹-as-2 misread is the usual case
+
+
+def _rupee_amounts(lines: list[str]) -> set[Decimal]:
+    """Every amount written with a ₹ / Rs / INR sign (to cross-check the big one)."""
+    out = set()
+    for ln in lines:
+        for m in _AMOUNT.finditer(ln):
+            amt = _to_amount(m.group(1))
+            if amt is not None:
+                out.add(amt)
+    return out
 
 
 def _find_amount(lines: list[str]) -> Decimal | None:
+    return _find_amount_line(lines)[0]
+
+
+def _find_amount_line(lines: list[str]) -> tuple[Decimal | None, str]:
     # 1. An amount written with a currency sign.
     for ln in lines:
         if _FROM.search(ln) or re.search(r"balance", ln, re.I):
@@ -190,7 +315,7 @@ def _find_amount(lines: list[str]) -> Decimal | None:
         if m:
             amt = _to_amount(m.group(1))
             if amt is not None:
-                return amt
+                return amt, ln
     # 2. A number right after a word like "Amount", "Paid", "Total" ("Amount paid 75").
     for ln in lines:
         if _FROM.search(ln) or re.search(r"balance", ln, re.I):
@@ -199,7 +324,7 @@ def _find_amount(lines: list[str]) -> Decimal | None:
         if m and len(m.group(1).replace(",", "").split(".")[0]) <= 7:
             amt = _to_amount(m.group(1))
             if amt is not None:
-                return amt
+                return amt, ln
     # 3. A line that is just an amount with a misread "₹" in front (F1, Z 250, %40...).
     for ln in lines:
         m = _AMOUNT_LINE.match(ln)
@@ -207,19 +332,19 @@ def _find_amount(lines: list[str]) -> Decimal | None:
                 and len(m.group(1).replace(",", "").split(".")[0]) <= 7:
             amt = _to_amount(m.group(1))
             if amt is not None:
-                return amt
+                return amt, ln
     # 4. A line holding only a number (OCR dropped the ₹ sign). Skip the phone's
     #    status bar (battery %, signal) at the top of a full-screen screenshot.
     status_bar = {i for i, ln in enumerate(lines[:3]) if _STATUS_CLOCK.match(ln)}
     for i, ln in enumerate(lines):
-        m = _AMOUNT_LINE.match(ln)
+        m = _AMOUNT_LINE.match(ln) or _SPACED_TWO.match(ln)
         if m and status_bar and i <= max(status_bar) + 2 and len(m.group(1)) <= 3:
             continue   # battery % / signal next to the status-bar clock
         if m and not _TWELVE.search(ln) and len(m.group(1).replace(",", "").split(".")[0]) <= 7:
             amt = _to_amount(m.group(1))
             if amt is not None:
-                return amt
-    return None
+                return amt, ln
+    return None, ""
 
 
 def _looks_like_name(s: str) -> bool:
@@ -366,28 +491,47 @@ def amount_candidates(text: str, layout: str = "") -> list[Decimal]:
     return [a for a, _ in sorted(found.items(), key=lambda kv: kv[1])][:8]
 
 
-def parse_receipt(text: str, layout: str = "") -> ReceiptData:
+def parse_receipt(text: str, layout: str = "", now: datetime | None = None) -> ReceiptData:
     """Best-effort extraction from receipt text (OCR output or shared text).
 
     layout (from the phone's text reader) has "height<TAB>line" rows; when
     present the amount is taken from the tallest number on the screenshot.
+    now: the current time, to sanity-check the time read from the receipt.
     """
     text = (text or "")[:20_000]          # untrusted input from other apps: bounded work
     layout = (layout or "")[:40_000]
+    now = now or datetime.now()
     lines = _clean_lines(text)
     joined = "\n".join(lines)
     name, vpa = _find_payee(lines)
-    amount, source = _amount_from_layout(layout), "size"
+    amount, line = _layout_amount_line(layout)
+    source = "size"
     if amount is None:
-        amount, source = _find_amount(lines), "text"
+        amount, line = _find_amount_line(lines)
+        source = "text"
+    alt, unsure = None, False
+    fix = rupee_read_as_two(line, _rupee_amounts([x for x in lines if x != line])) if line else None
+    if fix:
+        amount, alt, unsure = fix
+    when, time_read = parse_when_checked(joined)
+    when, when_note = settle_when(when, time_read, now)
     data = ReceiptData(
         amount=amount, amount_from=source if amount is not None else "",
         payee_name=name, payee_vpa=vpa, upi_ref=_find_ref(joined),
-        when=parse_when(joined), status=_find_status(joined), app=_find_app(joined), raw_text=text or "",
+        when=when, status=_find_status(joined), app=_find_app(joined), raw_text=text or "",
+        time_read=time_read, amount_unsure=unsure,
     )
-    data.candidates = [a for a in amount_candidates(text, layout) if a != data.amount]
+    cands = [a for a in amount_candidates(text, layout) if a != data.amount]
+    if alt is not None and alt != data.amount:
+        cands = [alt] + [c for c in cands if c != alt]
+    data.candidates = cands
     if not lines:
         data.notes.append("No text could be read from this image. Is it a payment receipt?")
+    if unsure:
+        data.notes.append(f"Check the amount: the ₹ sign may have been read as a 2 "
+                          f"({format_inr(amount)} or {format_inr(alt)}). Tap the right one below if needed.")
+    if when_note:
+        data.notes.append(when_note)
     if data.status == "failed":
         data.notes.append("This receipt looks like a failed payment.")
     elif data.status == "pending":

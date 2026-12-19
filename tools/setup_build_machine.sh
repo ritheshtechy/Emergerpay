@@ -11,6 +11,6 @@ $SUDO apt-get install -y git zip unzip openjdk-21-jdk-headless autoconf automake
 VENV="$HOME/.emerger-build"
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --quiet --upgrade pip
-"$VENV/bin/pip" install --quiet "buildozer==1.6.0" "cython==0.29.37" setuptools
+"$VENV/bin/pip" install --quiet "buildozer==1.6.0" "cython==0.29.37" setuptools pillow
 echo
 echo "Ready. Next: tools/build_release.sh (see SETUP.md step 3)."

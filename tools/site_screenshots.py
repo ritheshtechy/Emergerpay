@@ -90,15 +90,20 @@ def receipt_sheet():
 
 
 def cash_sheet():
-    from emergerpay.core.receipt import ReceiptData
-    from emergerpay.ui.receipt_import import ReceiptSheet
+    from emergerpay.ui.sheets import CashSheet
 
-    s = ReceiptSheet(ReceiptData(), cash=True)
-    s.amount.text = "60"
-    s.note.text = "Tea and snacks"
+    s = CashSheet()
+    s.amount = "60"
+    s.reason.text = "Tea and snacks"
     s.selected = app.db.find_category("Food & Dining").id
     s.render()
     s.open()
+
+
+def bars():
+    h = app.sm.get_screen("home")
+    h.period, h.bar = "day", 6
+    h._rebuild(1)
 
 
 def scroll(y):
@@ -113,6 +118,9 @@ def scroll(y):
 STEPS = [
     (lambda: (seed(), app.go("home", root=True)), 1.0),
     (lambda: shot("home"), 0.3),
+    (bars, 1.0),
+    (lambda: shot("bars"), 0.3),
+    (lambda: app.go("home", root=True), 0.6),
     (receipt_sheet, 0.8),
     (lambda: shot("receipt"), 0.3),
     (lambda: (dismiss_modals(), cash_sheet()), 0.8),
@@ -120,7 +128,6 @@ STEPS = [
     (lambda: (dismiss_modals(), app.go("insights", root=True)), 0.8),
     (lambda: shot("insights"), 0.3),
     (lambda: app.go("history", root=True), 0.8),
-    (lambda: scroll(0.45), 0.4),
     (lambda: shot("history"), 0.3),
     (lambda: app.stop(), 0.1),
 ]

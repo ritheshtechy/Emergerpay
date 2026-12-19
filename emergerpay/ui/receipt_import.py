@@ -1,33 +1,35 @@
-"""Add an expense from a UPI receipt shared by any UPI app.
+"""Add an expense from a UPI receipt shared by any UPI app (the "Add from receipt" sheet).
 
-Flow: pay in Google Pay / PhonePe / Paytm / any app -> tap Share on the
-success screen -> choose EMerger -> (Upload screenshot) -> the receipt
-is read on the phone -> "What was this expense?" -> Confirm -> saved.
+Flow: pay in Google Pay / PhonePe / Paytm / any app -> tap Share on the success screen ->
+choose EMerger (or + -> Add from receipt -> Choose a payment screenshot) -> the receipt is
+read on the phone -> amount, payee and time are filled in -> pick a category -> Confirm.
+The same sheet edits a saved expense (Edit in its details).
 """
 
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from pathlib import Path
 
 from kivy.clock import Clock
-from kivy.metrics import dp
+from kivy.metrics import dp, sp
+from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
-from kivy.uix.image import Image
-from kivy.uix.scrollview import ScrollView
-from kivy.uix.stacklayout import StackLayout
+from kivy.uix.textinput import TextInput
 from kivy.utils import escape_markup as esc
-from kivy.utils import get_color_from_hex
 
 from ..core.image_prep import enhanced_copy
-from ..core.receipt import ReceiptData, parse_receipt
+from ..core.receipt import ReceiptData, parse_receipt, parse_when_checked
 from ..core.service import DuplicateReceipt
 from ..core.upi import format_inr, parse_amount
+from . import kit as K
 from . import theme as T
 from .i18n import _
-from .screens import BaseScreen, app, field, muted, txt
-from .widgets import AppButton, BottomSheet, Card, Chip, confirm_dialog, secondary, toast
+from .screens import app
+from .sheets import Sheet as _SheetBase
+from .widgets import AppButton, confirm_dialog, secondary, toast
 
 
 def preview_copy(path: str) -> str | None:
@@ -69,300 +71,252 @@ def image_problem(path: str) -> str:
         return "This file isn't an image EMerger can read."
 
 
-class ImportScreen(BaseScreen):
-    title = "Add from receipt"
+class ReceiptSheet(_SheetBase):
+    """Add from receipt: pick or share a screenshot, check what was read, pick a category, Confirm.
 
-    def __init__(self, **kw):
+    data: what was read already (or empty); image_path: the screenshot to read now;
+    edit_id: edit that saved expense instead of adding one.
+    """
+
+    def __init__(self, data: ReceiptData | None = None, image_path: str | None = None, shared_text: str = "",
+                 edit_id: int | None = None, read: bool = False, **kw):
         super().__init__(**kw)
-        self.image_path: str | None = None
-        self.shared_text = ""
-        self.reading = False
-
-    def refresh(self):
         a = app()
-        b = self.body
-        b.clear_widgets()
-        how = Card()
-        how.add_widget(txt("[b]Add any UPI payment in seconds[/b]"))
-        how.add_widget(muted("1. Pay in Google Pay, PhonePe, Paytm or any UPI app.\n"
-                             "2. On the payment success screen tap [b]Share[/b] and choose [b]EMerger[/b].\n"
-                             "3. Pick the category and confirm."))
-        b.add_widget(how)
+        self.data = data or ReceiptData()
+        self.image_path = image_path
+        self.shared_text = shared_text or ""
+        self.edit_id = edit_id
+        self.reading = False
+        self.show_more = False
+        self.editing_cats = False
+        self.adding_cat = False
+        self.show_raw = False
+        self._first = None
+        self.selected = None
+        amount, payee, note, when = "", "", "", None
+        if edit_id is not None:
+            p = a.db.get_payment(edit_id)
+            exp = a.db.get_expense(edit_id)
+            amount = f"{p.amount:.2f}"
+            payee = "" if (p.upi_app == "Cash" and p.payee_name == "Cash") else (p.payee_name or p.payee_vpa)
+            note = exp.note if exp else ""
+            when = p.initiated_at
+            self.selected = p.category_id
+            self.cash = p.upi_app == "Cash"
+        else:
+            self.cash = False
+        self.amount = TextInput(text=amount, hint_text="0.00", multiline=False, input_filter="float",
+                                input_type="number", halign="left", font_size=sp(42), font_name=_BOLD_FONT,
+                                size_hint_y=None, height=dp(64), background_normal="", background_active="",
+                                background_color=(0, 0, 0, 0), foreground_color=T.INK, hint_text_color=T.INK3,
+                                cursor_color=T.EMERALD, padding=[dp(4), dp(8)])
+        self.payee_box, self.payee = K.soft_input("Shop or person", payee, caption=_("Paid to"), max_len=60)
+        self.when_box, self.when = K.soft_input("e.g. 18 Dec 2026, 8:29 PM", caption="Date & time")
+        self.note_box, self.note = K.soft_input(_("Add a note (optional)") if not self.cash else "What was it for?",
+                                                note, max_len=50)
+        self.new_box, self.new_cat = K.soft_input(_("New category name"), max_len=30)
+        if when:
+            self.when.text = _fmt_when(when)
+        if edit_id is None:
+            self._apply(self.data)
+        self.render()
+        if read:
+            self.load(image_path, shared_text)      # a shared/picked receipt: read it now
 
-        if self.image_path:
-            prev = preview_copy(self.image_path)
-            if prev:
-                img = Image(source=prev, size_hint_y=None, height=dp(300), fit_mode="contain")
-                b.add_widget(img)
-        self.status = muted("Reading the receipt..." if self.reading else "", halign="center")
-        b.add_widget(self.status)
-
-        up = AppButton(text="Upload screenshot")
-        up.bind(on_release=lambda *_: a.platform.pick_image(self.on_picked))
-        b.add_widget(up)
-        manual = secondary(text="Enter it myself")
-        manual.bind(on_release=lambda *_: self.open_sheet(ReceiptData()))
-        b.add_widget(manual)
-
-    # -------------------------------------------------------------- input
+    # ------------------------------------------------------------- reading
     def load(self, image_path: str | None, text: str = "") -> None:
-        """Called for a share (image and/or text) or an uploaded screenshot."""
+        """Read a shared or picked screenshot (and/or shared text), then fill the sheet."""
         self.image_path = image_path
         self.shared_text = text or ""
-        self.reading = True
-        if app().sm.current == self.name:
-            self.refresh()
         problem = image_problem(image_path) if image_path else ""
         if problem:
             self.image_path = None
             self._read_done("", problem, "")
-        elif image_path:
+            return
+        self.reading = True
+        self.render()
+        if image_path:
             self._first = None
             app().platform.read_text(image_path, self._read_done)
         else:
             self._read_done("", "", "")
 
-    def on_picked(self, path):
-        if path:
-            self.load(path, "")
+    def pick(self):
+        app().platform.pick_image(lambda path: self.load(path, "") if path else None)
 
     def _read_done(self, ocr_text: str, error: str = "", layout: str = "") -> None:
         a = app()
-        first = getattr(self, "_first", None)
+        first = self._first
         if first is None and self.image_path:
-            # No amount found? Read a cleaned-up copy once more (dark-mode receipts,
-            # big thin digits) before asking the user.
-            if not parse_receipt("\n".join(t for t in (self.shared_text, ocr_text) if t), layout).usable:
+            # No amount, or no believable time (small text)? Read a cleaned-up, enlarged
+            # copy once more (dark-mode receipts, thin digits, tiny time) before asking the user.
+            seen = parse_receipt("\n".join(t for t in (self.shared_text, ocr_text) if t), layout)
+            if not seen.usable or not seen.time_read:
                 second = enhanced_copy(self.image_path)
                 if second:
-                    self._first = (ocr_text, layout, error)
+                    self._first = (ocr_text, layout, error, seen.usable)
                     a.platform.read_text(second, self._read_done)
                     return
         if first is not None:
             self._first = None
             error = error or first[2]
             ocr_text = "\n".join(t for t in (first[0], ocr_text) if t)
-            layout = "\n".join(t for t in (first[1], layout) if t)
+            # The second copy is enlarged, so its text looks taller: if the first read already
+            # had the amount, keep its sizes (the second read only adds the time).
+            layout = first[1] if first[3] else "\n".join(t for t in (first[1], layout) if t)
         self.reading = False
         text = "\n".join(t for t in (self.shared_text, ocr_text) if t)
         data = parse_receipt(text, layout)
         if error and not data.usable:
-            # Keep the reason so the user can send it (Settings > Error log).
+            # Keep the reason so the user can send it (About > Error log).
             a.crash_guard.record(f"Reading the receipt screenshot failed: {error}")
             data.notes.append("Couldn't read this screenshot. Please enter the amount and who you paid.")
-        if hasattr(self, "status"):
-            self.status.text = "" if data.usable else \
-                "Couldn't read the amount from this screenshot. Please enter it below."
-        self.open_sheet(data)
-
-    def open_sheet(self, data: ReceiptData) -> None:
-        if app().locked:
-            # A share can arrive just before the app locks; show it after unlock.
-            self._pending_data = data
-            return
-        ReceiptSheet(data, self.image_path).open()
-
-    def on_enter(self, *a):
-        data, self._pending_data = getattr(self, "_pending_data", None), None
-        if data is not None:
-            ReceiptSheet(data, self.image_path).open()
-
-
-class ReceiptSheet(BottomSheet):
-    """'What was this expense?' popup: check the details, pick a category, confirm.
-
-    cash=True: the same popup for money spent in cash (amount, what for, category).
-    """
-
-    def __init__(self, data: ReceiptData, image_path: str | None = None, cash: bool = False, **kw):
-        super().__init__(auto_dismiss=False, **kw)
-        a = app()
+        elif not data.usable and text.strip():
+            data.notes.append("Couldn't read the amount from this screenshot. Please enter it.")
         self.data = data
-        self.image_path = image_path
-        self.cash = cash
-        sugg = None if cash else a.svc.receipt_suggestion(data.payee_name, data.payee_vpa)
-        self.selected = sugg.id if sugg else None
-        self._load_cats(sugg)
-        self.show_more = False
-        self.show_raw = False
-        self.editing = False
-        self.new_cat = field(_("New category name"), max_len=30)
-
-        self.amount = field("Amount (₹)", text=f"{data.amount:.2f}" if data.amount else "",
-                            input_filter="float", input_type="number")
-        self.payee = field("Paid to (optional)" if cash else "Paid to",
-                           text=data.payee_name or data.payee_vpa, max_len=60)
-        self.note = field("What was it for? e.g. Tea, Auto fare" if cash else _("Note (optional)"), max_len=50)
-
-        self.box = BoxLayout(orientation="vertical", padding=[dp(18), dp(18), dp(18), dp(12)], spacing=dp(10),
-                             size_hint_y=None)
-        self.box.bind(minimum_height=self.box.setter("height"))
-        self.box.bind(height=lambda *_: setattr(self, "content_height", self.box.height))
-        sv = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        sv.add_widget(self.box)
-        self.add_widget(sv)
+        self._apply(data)
         self.render()
 
-    def _load_cats(self, sugg=None):
+    def _apply(self, data: ReceiptData) -> None:
         a = app()
-        cats = a.db.list_categories()
-        usage = a.db.category_usage()
-        ranked = sorted(cats, key=lambda c: (-usage.get(c.id, 0), c.sort_order))
-        chosen = next((c for c in cats if c.id == self.selected), None)
-        self.top_cats = ranked[:6]
-        if chosen and chosen not in self.top_cats:
-            self.top_cats = [chosen] + self.top_cats[:5]
-        self.more_cats = [c for c in cats if c not in self.top_cats]
-        if self.selected is not None and chosen is None:
-            self.selected = None          # it was removed
+        if data.amount is not None:
+            self.amount.text = f"{data.amount:.2f}"
+        if data.payee_name or data.payee_vpa:
+            self.payee.text = data.payee_name or data.payee_vpa
+        if data.when:
+            self.when.text = _fmt_when(data.when)
+        sugg = a.svc.receipt_suggestion(data.payee_name, data.payee_vpa)
+        if sugg and self.selected is None:
+            self.selected = sugg.id
 
+    # -------------------------------------------------------------- render
     def render(self):
         from .screens import detached
+        from .sheets import category_tiles
 
         d = self.data
         b = self.box
         b.clear_widgets()
-        if self.cash:
-            self._render_cash(b, detached)
-            return
-        b.add_widget(txt("[b]What was this expense?[/b]", size=T.FONT_LG))
+        title = _("Edit expense") if self.edit_id is not None else _("Add from receipt")
+        b.add_widget(K.sheet_head(title, on_close=self.dismiss))
+        if self.edit_id is None:
+            if self.reading:
+                b.add_widget(_strip("scan", "Reading the screenshot...", "Amount and shop are read for you"))
+            elif self.image_path or d.raw_text:
+                got = d.app or "payment"
+                b.add_widget(_strip("check", f"Read from your {esc(got)} receipt",
+                                    "Check the details below", tick=d.usable))
+            else:
+                pick = _strip("scan", "Choose a payment screenshot", "Amount and shop are read for you",
+                              dashed=True)
+                pick.bind(on_release=lambda *_: self.pick())
+                b.add_widget(pick)
         for n in d.notes:
-            b.add_widget(muted(esc(n), color=T.DANGER))
-        if not d.usable:
-            b.add_widget(muted("Check the amount and who you paid.", color=T.WARN))
-        b.add_widget(muted("Amount"))
-        b.add_widget(detached(self.amount))
-        if d.candidates:
-            b.add_widget(muted("Which is the amount? Tap it:" if not d.usable else "Not right? Tap the amount:",
-                               color=T.WARN if not d.usable else T.MUTED))
-            row = StackLayout(size_hint_y=None, spacing=dp(8))
-            row.bind(minimum_height=row.setter("height"))
+            b.add_widget(K.label(esc(n), size=sp(12.5), color=T.DANGER if "Couldn't" in n or "failed" in n
+                                 else T.WARN))
+        b.add_widget(K.label(_("Amount"), size=sp(12), color=T.INK2, halign="center"))
+        row = BoxLayout(size_hint_y=None, height=dp(64))
+        row.add_widget(Label())
+        rupee = Label(text="₹", font_size=sp(28), color=T.INK3, size_hint_x=None, width=dp(26), halign="right",
+                      valign="middle")
+        rupee.bind(size=lambda w, v: setattr(w, "text_size", v))
+        row.add_widget(rupee)
+        self.amount.size_hint_x, self.amount.width = None, dp(200)
+        row.add_widget(detached(self.amount))
+        row.add_widget(Label(size_hint_x=None, width=dp(26)))
+        row.add_widget(Label())
+        b.add_widget(row)
+        if d.candidates and self.edit_id is None:
+            b.add_widget(K.label("Which is the amount? Tap it:" if (not d.usable or d.amount_unsure)
+                                 else "Not right? Tap the amount:", size=sp(12),
+                                 color=T.WARN if not d.usable or d.amount_unsure else T.INK2))
+            chips = K.HScroll(height=dp(36))
             for amt in d.candidates[:6]:
-                chip = Chip(text=format_inr(amt), accent=T.BRAND)
-                chip.bind(on_release=lambda _c, v=amt: self._use_amount(v))
-                row.add_widget(chip)
-            b.add_widget(row)
-        b.add_widget(muted("Paid to"))
-        b.add_widget(detached(self.payee))
+                c = K.pill(format_inr(amt))
+                c.bind(on_release=lambda _c, v=amt: self._use_amount(v))
+                chips.add(c)
+            b.add_widget(chips)
+        b.add_widget(detached(self.payee_box))
+        b.add_widget(detached(self.when_box))
         info = []
         if d.payee_vpa:
             info.append(f"UPI ID {esc(d.payee_vpa)}")
-        if d.when:
-            info.append(f"{d.when:%d %b %Y, %I:%M %p}")
         if d.upi_ref:
             info.append(f"UPI ref {esc(d.upi_ref)}")
-        if d.app:
-            info.append(esc(d.app))
-        if info:
-            b.add_widget(muted(" · ".join(info)))
-        if d.raw_text.strip():
-            raw_btn = AppButton(text="Hide text read from the screenshot" if self.show_raw
-                                else "Show text read from the screenshot",
-                                bg=(0, 0, 0, 0), fg=T.MUTED, font_size=T.FONT_SM, height=dp(36))
-            raw_btn.bind(on_release=lambda *_: self._toggle_raw())
-            b.add_widget(raw_btn)
+        if info and self.edit_id is None:
+            b.add_widget(K.label(" · ".join(info), size=sp(12), color=T.INK2))
+        if d.raw_text.strip() and self.edit_id is None:
+            raw = K.LinkLabel(text=("Hide" if self.show_raw else "Show") + " text read from the screenshot",
+                              color=T.INK2, font_size=sp(12), size_hint_y=None, height=dp(28))
+            raw.bind(on_release=lambda *_: self._toggle_raw())
+            b.add_widget(raw)
             if self.show_raw:
-                b.add_widget(muted(esc(d.raw_text.strip()[:1500])))
+                b.add_widget(K.label(esc(d.raw_text.strip()[:1500]), size=sp(12), color=T.INK2))
+        self._render_categories(b, category_tiles)
+        b.add_widget(detached(self.note_box))
+        cancel = secondary(text=_("Cancel"))
+        cancel.bind(on_release=lambda *_: self.dismiss())
+        ok = AppButton(text=_("Save") if self.edit_id is not None else _("Confirm"))
+        ok.bind(on_release=lambda *_: self.confirm())
+        self.footer(cancel, ok)
 
-        self._render_categories(b)
-        b.add_widget(detached(self.note))
-        self._render_buttons(b)
-
-    def _render_cash(self, b, detached):
-        b.add_widget(txt("[b]Cash expense[/b]", size=T.FONT_LG))
-        b.add_widget(muted("Amount spent"))
-        b.add_widget(detached(self.amount))
-        b.add_widget(muted("Reason"))
-        b.add_widget(detached(self.note))
-        self._render_categories(b)
-        b.add_widget(detached(self.payee))
-        self._render_buttons(b)
-
-    def _render_categories(self, b):
-        from .screens import detached
-
-        head = BoxLayout(size_hint_y=None, height=dp(36))
-        head.add_widget(txt("[b]Category[/b]"))
-        edit = AppButton(text="Done" if self.editing else "Edit", bg=(0, 0, 0, 0), fg=T.BRAND,
-                         font_size=T.FONT_SM, height=dp(36), size_hint_x=None, width=dp(80))
+    def _render_categories(self, b, category_tiles):
+        head = BoxLayout(size_hint_y=None, height=dp(26))
+        head.add_widget(K.label("[b]Category[/b]", size=sp(13.5)))
+        edit = K.LinkLabel(text="[b]Done[/b]" if self.editing_cats else "[b]Edit[/b]", markup=True,
+                           color=T.EMERALD, font_size=sp(13), size_hint_x=None, width=dp(50))
         edit.bind(on_release=lambda *_: self._toggle_edit())
         head.add_widget(edit)
         b.add_widget(head)
-        if self.editing:
-            b.add_widget(muted("Add your own, or remove the ones you don't use. "
-                               "Past expenses keep their category."))
-            add_row = BoxLayout(size_hint_y=None, height=T.TAP, spacing=dp(8))
-            add_row.add_widget(detached(self.new_cat))
-            add = AppButton(text="Add", size_hint_x=None, width=dp(80))
-            add.bind(on_release=lambda *_: self._add_cat())
-            add_row.add_widget(add)
-            b.add_widget(add_row)
-            for c in self.top_cats + self.more_cats:
-                row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-                name = Label(text=c.name, color=T.INK, font_size=T.FONT, halign="left", valign="middle")
-                name.bind(size=lambda w, sz: setattr(w, "text_size", sz))
-                row.add_widget(name)
-                rm = AppButton(text="Remove", bg=(0, 0, 0, 0), fg=T.DANGER, font_size=T.FONT_SM,
-                               height=dp(44), size_hint_x=None, width=dp(96))
+        cats = self._ordered()
+        if self.editing_cats:
+            b.add_widget(K.label("Add your own, or remove the ones you don't use. Past expenses keep their "
+                                 "category.", size=sp(12), color=T.INK2))
+            b.add_widget(self._add_row())
+            rows = []
+            for c in cats:
+                icon_name, colour, short = T.cat_style(c)
+                rm = AppButton(text="Remove", bg=(0, 0, 0, 0), fg=T.DANGER, font_size=sp(13), height=dp(36),
+                               size_hint=(None, None), width=dp(86))
                 rm.bind(on_release=lambda _b, cat=c: self._remove_cat(cat))
-                row.add_widget(rm)
-                b.add_widget(row)
+                r = K.SettingRow(icon_name, c.name, chevron=False, right=rm, tile_colour=colour)
+                rows.append(r)
+            b.add_widget(K.list_card(rows))
             return
-        stack = StackLayout(size_hint_y=None, spacing=dp(8))
-        stack.bind(minimum_height=stack.setter("height"))
-        for c in self.top_cats + (self.more_cats if self.show_more else []):
-            chip = Chip(text=c.name, value=c.id, group="rcat", accent=get_color_from_hex(c.color),
-                        state="down" if c.id == self.selected else "normal")
-            chip.bind(on_release=lambda ch: self._pick(ch))
-            stack.add_widget(chip)
-        if not self.show_more and self.more_cats:
-            more = Chip(text=_("More") + " ...", accent=T.MUTED)
-            more.bind(on_release=lambda *_: self._more())
-            stack.add_widget(more)
-        new = Chip(text="+ New", accent=T.BRAND)
-        new.bind(on_release=lambda *_: self._toggle_edit())
-        stack.add_widget(new)
-        b.add_widget(stack)
+        top = cats[:6]
+        if self.selected is not None and all(c.id != self.selected for c in top):
+            chosen = [c for c in cats if c.id == self.selected]
+            top = chosen + top[:5]
+        shown = cats if self.show_more else top
+        extra = []
+        if not self.show_more and len(cats) > len(top):
+            extra.append(("dots", _("More"), (0.42, 0.45, 0.50, 1), self._more))
+        extra.append(("plus", "+ New", T.EMERALD, self._start_add))
+        b.add_widget(category_tiles(self.selected, self._pick, shown, extra))
+        if self.adding_cat:
+            b.add_widget(self._add_row())
 
-    def _render_buttons(self, b):
-        btns = BoxLayout(size_hint_y=None, height=T.TAP, spacing=dp(10))
-        cancel = secondary(text="Cancel")
-        cancel.bind(on_release=lambda *_: self.dismiss())
-        ok = AppButton(text="Save" if self.cash else "Confirm")
-        ok.bind(on_release=lambda *_: self.confirm())
-        btns.add_widget(cancel)
-        btns.add_widget(ok)
-        b.add_widget(btns)
+    def _add_row(self):
+        from .screens import detached
 
-    def _toggle_edit(self):
-        self.editing = not self.editing
+        row = BoxLayout(size_hint_y=None, height=self.new_box.height, spacing=dp(8))
+        row.add_widget(detached(self.new_box))
+        add = AppButton(text="Add", size_hint=(None, None), width=dp(76), height=self.new_box.height)
+        add.bind(on_release=lambda *_: self._add_cat())
+        hold = AnchorLayout(size_hint_x=None, width=dp(76))
+        hold.add_widget(add)
+        row.add_widget(hold)
+        return row
+
+    def _ordered(self):
+        a = app()
+        usage = a.db.category_usage()
+        return sorted(a.db.list_categories(), key=lambda c: (-usage.get(c.id, 0), c.sort_order))
+
+    # ------------------------------------------------------------- actions
+    def _pick(self, cid):
+        self.selected = None if self.selected == cid else cid
         self.render()
-
-    def _add_cat(self):
-        try:
-            cat = app().svc.add_category(self.new_cat.text)
-        except ValueError as e:
-            toast(str(e))
-            return
-        self.new_cat.text = ""
-        self.selected = cat.id
-        self.editing = False
-        self._load_cats()
-        self.render()
-        toast(f"Added '{cat.name}'")
-
-    def _remove_cat(self, cat):
-        try:
-            app().svc.remove_category(cat.id)
-        except ValueError as e:
-            toast(str(e))
-            return
-        self._load_cats()
-        self.render()
-        toast(f"Removed '{cat.name}'")
-
-    def _pick(self, chip):
-        self.selected = chip.value if chip.state == "down" else None
 
     def _use_amount(self, value):
         self.amount.text = f"{value:.2f}"
@@ -375,25 +329,82 @@ class ReceiptSheet(BottomSheet):
         self.show_more = True
         self.render()
 
-    def skip(self):  # Android back button
-        self.dismiss()
+    def _start_add(self):
+        self.adding_cat = True
+        self.render()
+
+    def _toggle_edit(self):
+        self.editing_cats = not self.editing_cats
+        self.adding_cat = False
+        self.render()
+
+    def _add_cat(self):
+        try:
+            cat = app().svc.add_category(self.new_cat.text)
+        except ValueError as e:
+            toast(str(e))
+            return
+        self.new_cat.text = ""
+        self.selected = cat.id
+        self.editing_cats = self.adding_cat = False
+        self.render()
+        toast(f"Added '{cat.name}'")
+
+    def _remove_cat(self, cat):
+        try:
+            app().svc.remove_category(cat.id)
+        except ValueError as e:
+            toast(str(e))
+            return
+        if self.selected == cat.id:
+            self.selected = None
+        self.render()
+        toast(f"Removed '{cat.name}'")
+
+    def _read_when(self):
+        """(datetime or None, ok). Empty = keep what was read / now."""
+        text = self.when.text.strip()
+        if not text:
+            return None, True
+        dt, _time_ok = parse_when_checked(text)
+        if dt is None:
+            return None, False
+        return dt, True
 
     def confirm(self):
+        from .sheets import _month_spent
+
         a = app()
         try:
             amount = parse_amount(self.amount.text)
         except ValueError as e:
             toast(str(e))
             return
-        if self.cash:
-            self._confirm_cash(amount)
+        when, ok = self._read_when()
+        if not ok:
+            toast("Type the date like 18 Dec 2026, 8:29 PM")
+            return
+        if when and when > a.svc.now().replace(second=59) and when.date() > a.svc.now().date():
+            toast("That date is in the future")
+            return
+        if self.edit_id is not None:
+            try:
+                p = a.svc.edit_expense(self.edit_id, amount=amount, payee_name=self.payee.text, when=when,
+                                       category_id=self.selected, note=self.note.text)
+            except ValueError as e:
+                toast(str(e))
+                return
+            self.dismiss()
+            toast("Saved")
+            a.refresh_current()
             return
         name = self.payee.text.strip()
         vpa = self.data.payee_vpa
         if name == vpa:
             name = ""
+        before = _month_spent()
         try:
-            p = a.svc.record_receipt(amount, name, vpa, self.data.upi_ref, self.data.when, self.selected,
+            p = a.svc.record_receipt(amount, name, vpa, self.data.upi_ref, when or self.data.when, self.selected,
                                      note=self.note.text, app=self.data.app, status=self.data.status,
                                      receipt_image=self.image_path, receipts_dir=a.receipts_dir)
         except DuplicateReceipt as e:
@@ -406,23 +417,41 @@ class ReceiptSheet(BottomSheet):
             toast(str(e))
             return
         self.dismiss()
-        a.after_categorized(p.id, p.category_id, quiet=True)
+        a.after_saved(p, before)
         cat = f" as {p.category_name}" if p.category_name else ""
         toast(f"Added {format_inr(p.amount)} to {p.payee_name or p.payee_vpa}{cat}")
         Clock.schedule_once(lambda dt: a.go("home", root=True), 0.1)
 
-    def _confirm_cash(self, amount):
-        a = app()
-        if self.selected is None and not self.note.text.strip():
-            toast("Pick a category or type what it was for")
-            return
-        try:
-            p = a.svc.record_cash(amount, self.selected, reason=self.note.text, paid_to=self.payee.text)
-        except ValueError as e:
-            toast(str(e))
-            return
-        self.dismiss()
-        a.after_categorized(p.id, p.category_id, quiet=True)
-        cat = f" for {p.category_name}" if p.category_name else ""
-        toast(f"Added cash {format_inr(p.amount)}{cat}")
-        Clock.schedule_once(lambda dt: a.go("home", root=True), 0.1)
+
+_BOLD_FONT = str(Path(__file__).resolve().parents[1] / "assets" / "fonts" / "EMergerSans-Bold.ttf")
+
+
+def _fmt_when(dt: datetime) -> str:
+    return dt.strftime("%d %b %Y, %I:%M %p").lstrip("0")
+
+
+def _strip(icon_name: str, title: str, sub: str, dashed: bool = False, tick: bool = False):
+    """The tinted strip at the top: pick a screenshot / reading / read from <app>."""
+    from kivy.uix.behaviors import ButtonBehavior
+
+    class Strip(ButtonBehavior, K.Box):
+        pass
+
+    s = Strip(bg=T.TINT, border=(0.75, 0.83, 0.80, 1) if dashed else (0, 0, 0, 0), radius=dp(16),
+              size_hint_y=None, height=dp(66), padding=[dp(14), dp(10)], spacing=dp(12))
+    hold = AnchorLayout(size_hint_x=None, width=dp(30))
+    hold.add_widget(K.Icon(name=icon_name, px=dp(24), tint=T.EMERALD))
+    s.add_widget(hold)
+    col = BoxLayout(orientation="vertical")
+    t = Label(text=f"[b]{title}[/b]", markup=True, color=T.INK, font_size=sp(14), halign="left", valign="bottom",
+              shorten=True)
+    t.bind(size=lambda w, v: setattr(w, "text_size", v))
+    st = Label(text=sub, color=T.INK2, font_size=sp(12), halign="left", valign="top", shorten=True)
+    st.bind(size=lambda w, v: setattr(w, "text_size", v))
+    col.add_widget(t)
+    col.add_widget(st)
+    s.add_widget(col)
+    if tick:
+        s.add_widget(Label(text=f"[b]{K.ic('check')} Read[/b]", markup=True, color=T.OK, font_size=sp(12),
+                           size_hint_x=None, width=dp(60)))
+    return s
