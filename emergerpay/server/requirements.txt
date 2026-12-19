@@ -1,0 +1,7 @@
+# Backend only. Pinned so a deploy can't silently pick up a changed dependency.
+fastapi==0.168.1
+starlette==1.7.0
+pydantic==2.13.5
+uvicorn==0.54.0
+h11==0.16.0
+anyio==4.15.1

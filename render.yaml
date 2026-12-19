@@ -1,0 +1,27 @@
+# Render Blueprint for the EMerger backend (Dashboard -> New -> Blueprint).
+services:
+  - type: web
+    name: emerger-api
+    runtime: docker
+    plan: starter            # a persistent disk needs a paid plan; the free plan loses the database
+    healthCheckPath: /health
+    autoDeploy: false        # deploy deliberately
+    disk:
+      name: emerger-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: EMP_ENV
+        value: production
+      - key: EMP_DB
+        value: /data/emerger.db
+      - key: EMP_SMS_PROVIDER
+        value: msg91
+      - key: MSG91_AUTH_KEY
+        sync: false          # Render asks for it; never stored in the repository
+      - key: MSG91_TEMPLATE_ID
+        sync: false
+      - key: EMP_OTP_DAILY_CAP
+        value: "2000"
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"           # Render's load balancer sets X-Forwarded-For

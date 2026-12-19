@@ -1,0 +1,181 @@
+"""Runs emergerpay/platform/android.py for real (pyjnius + a desktop JVM) against
+stand-in Android classes in tests/android_fakes/ that keep the SDK's names and
+declared return types. Catches Python<->Java conversion bugs, such as calling
+.toString() on a value pyjnius already turned into a Python str, which closed
+the app on the Settings and Confirm screens.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+FAKES = Path(__file__).parent / "android_fakes"
+
+if shutil.which("javac") is None:
+    pytest.skip("needs a JDK", allow_module_level=True)
+try:
+    import jnius_config
+except ImportError:
+    pytest.skip("needs pyjnius (pip install pyjnius)", allow_module_level=True)
+
+
+@pytest.fixture(scope="module")
+def plat(tmp_path_factory):
+    out = tmp_path_factory.mktemp("fakes")
+    subprocess.run(["javac", "-nowarn", "-d", str(out), *map(str, FAKES.rglob("*.java"))],
+                   check=True, capture_output=True)
+    if "jnius" not in sys.modules:
+        jnius_config.set_classpath(str(out))
+    from jnius import autoclass
+
+    # The python-for-android modules android.py imports.
+    bound = {}
+    android = types.ModuleType("android")
+    android.activity = types.SimpleNamespace(bind=lambda **kw: bound.update(kw))
+    perms = types.ModuleType("android.permissions")
+    granted = set()
+    perms.Permission = types.SimpleNamespace(CAMERA="android.permission.CAMERA")
+    perms.check_permission = lambda p: p in granted
+    perms.request_permissions = lambda ps, cb=None: (granted.update(ps), cb and cb(ps, [True] * len(ps)))
+    runnable = types.ModuleType("android.runnable")
+    runnable.run_on_ui_thread = lambda f: f
+    sys.modules.update({"android": android, "android.permissions": perms, "android.runnable": runnable})
+
+    import emergerpay.platform.android as mod
+
+    mod._main = lambda fn, *a: fn(*a)   # deliver callbacks synchronously
+    p = mod.AndroidPlatform()
+    p.java_context = "system"   # desktop JVM: the test thread has no context class loader
+    p.mod, p.bound, p.granted, p.J = mod, bound, granted, autoclass
+    yield p
+    for name in ("android", "android.permissions", "android.runnable"):
+        sys.modules.pop(name, None)
+
+
+def test_pick_image_copies_content(plat):
+    got = []
+    plat.pick_image(got.append)
+    data = plat.J("android.content.Intent")().setData(plat.J("android.net.Uri").parse("content://img/1"))
+    plat.bound["on_activity_result"](plat.mod.PICK_IMAGE_REQUEST, -1, data)
+    assert got and Path(got[0]).read_bytes() == bytes([1, 2, 3, 4, 5])
+
+
+def test_share_alarms_notify(plat, tmp_path):
+    from datetime import datetime
+
+    from emergerpay.core.reminders import Alarm
+
+    f = tmp_path / "emerger_2026-12.csv"
+    f.write_text("x")
+    assert plat.share_file(f, "text/csv") == "emerger_2026-12.csv"
+    sent = plat.activity.lastStarted
+    assert sent.action == "chooser" and sent.chooserOf.streamExtra is not None
+    log = plat.J("org.emerger.helpers.Reminders").log
+    log.clear()
+    plat.schedule_alarms([Alarm(1, "Tag your spends", "2 payments", datetime(2026, 12, 17, 21, 0))])
+    plat.notify("Budget alert", "80% used")
+    assert [str(x) for x in log.toArray()][0] == "cancelAll" and log.size() == 3
+
+
+def test_security_and_window(plat):
+    assert plat.biometric_available() is True
+    got = []
+    plat.authenticate_device(got.append)
+    plat.bound["on_activity_result"](plat.mod.DEVICE_AUTH_REQUEST, -1, None)
+    assert got == [True]
+    assert plat.is_device_compromised() in (False, True)
+    assert plat.move_to_background() is True
+
+
+def test_notification_permission(plat):
+    plat.request_notifications()
+    assert "android.permission.POST_NOTIFICATIONS" in plat.granted
+
+
+def test_dirs(plat):
+    assert plat.data_dir().name == "emp_files" and plat.export_dir().name == "exports"
+
+
+def test_shared_receipt_image_and_text(plat):
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    shared.setType("image/*")
+    from jnius import cast
+
+    uri = plat.J("android.net.Uri").parse("content://gpay/receipt.png")
+    shared.putExtra("android.intent.extra.STREAM", cast("android.os.Parcelable", uri))
+    shared.putExtra("android.intent.extra.TEXT", "Paid ₹40 to Metro Cafe")
+    plat.activity.setIntent(shared)
+    item = plat.take_shared()
+    assert item.text == "Paid ₹40 to Metro Cafe" and Path(item.image_path).read_bytes() == bytes([1, 2, 3, 4, 5])
+    assert plat.take_shared() is None                     # consumed: not imported twice
+
+
+def test_share_while_app_open_calls_handler(plat):
+    got = []
+    plat.set_share_handler(got.append)
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("android.intent.extra.TEXT", "Paid ₹5 to X")
+    plat.bound["on_new_intent"](shared)
+    assert got and got[0].text == "Paid ₹5 to X" and got[0].image_path is None
+    plat.bound["on_new_intent"](Intent("android.intent.action.MAIN"))   # not a share: ignored
+    assert len(got) == 1
+
+
+def test_read_text_with_ml_kit_callback(plat, tmp_path):
+    """The screenshot is read through the Java helper's callback (implemented in Python)."""
+    ocr = plat.J("org.emerger.helpers.ReceiptOcr")
+    ocr.nextText = "Paid to\nAsma briyani king\n₹1"
+    ocr.nextError = None
+    got = []
+    plat.read_text(str(tmp_path / "r.png"), lambda text, err, layout: got.append((text, err)))
+    assert got == [("Paid to\nAsma briyani king\n₹1", "")]
+    assert ocr.lastPath.endswith("r.png")
+    assert not plat._ocr_pending                     # callback released after use
+
+
+def test_read_text_reports_ml_kit_error(plat, tmp_path):
+    ocr = plat.J("org.emerger.helpers.ReceiptOcr")
+    ocr.nextError = "MlKitException: model not available"
+    got = []
+    plat.read_text(str(tmp_path / "r.png"), lambda text, err, layout: got.append((text, err)))
+    ocr.nextError = None
+    assert got == [("", "MlKitException: model not available")]
+
+
+def test_read_text_passes_line_heights(plat, tmp_path):
+    ocr = plat.J("org.emerger.helpers.ReceiptOcr")
+    ocr.nextText, ocr.nextLayout, ocr.nextError = "Paid to\nCafe\n150", "28\tPaid to\n30\tCafe\n96\t150\n", None
+    got = []
+    plat.read_text(str(tmp_path / "r.png"), lambda *a: got.append(a))
+    ocr.nextLayout = ""
+    assert got == [("Paid to\nCafe\n150", "", "28\tPaid to\n30\tCafe\n96\t150\n")]
+
+
+def test_secure_screen_flag(plat):
+    plat.set_secure_screen(True)
+    assert plat.activity.window.flags & 8192
+    plat.set_secure_screen(False)
+    assert not plat.activity.window.flags & 8192
+
+
+def test_shared_file_too_large_is_refused(plat, monkeypatch):
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    from jnius import cast
+
+    shared.putExtra("android.intent.extra.STREAM",
+                    cast("android.os.Parcelable", plat.J("android.net.Uri").parse("content://x/huge.png")))
+    plat.activity.setIntent(shared)
+    monkeypatch.setattr(plat.mod, "MAX_SHARED_BYTES", 3)          # the fake stream is 5 bytes
+    real = plat._copy_uri
+    monkeypatch.setattr(plat, "_copy_uri", lambda uri, name: real(uri, name, max_bytes=3))
+    item = plat.take_shared()
+    assert item.image_path is None and "too large" in item.error

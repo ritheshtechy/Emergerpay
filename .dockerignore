@@ -1,0 +1,9 @@
+.git
+.buildozer
+bin
+tests
+tools
+android
+docs
+*.db
+**/__pycache__
