@@ -20,9 +20,9 @@ Framework Preset: **Other** → Deploy.
 
 | What | Where | Now |
 |---|---|---|
-| Website address | index.html, robots.txt, sitemap.xml | `https://emerger.vercel.app` |
+| Website address | index.html, robots.txt, sitemap.xml | `https://emergerapp.vercel.app` |
 | Contact email | index.html (Privacy → Contact) | `YOUR-EMAIL@example.com` |
-| Supabase project + public key | config.js | empty |
+| Supabase project + public key | config.js | set (qsimrljbigsnpmmmyyiu) |
 
 The APK itself is downloaded from GitHub Releases
 (`https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk`), or from whatever

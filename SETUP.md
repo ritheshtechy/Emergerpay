@@ -101,8 +101,8 @@ This link always downloads the newest release, so it never needs changing:
 
 1. Sign up at **vercel.com** (Continue with GitHub).
 2. **Add New → Project** → import **Emergerpay** → **Root Directory: `site`** → Framework Preset: **Other** → **Deploy**.
-3. You get an address like `https://emerger.vercel.app` (Project → Settings → Domains to change it or add your own domain).
-4. In `site/index.html`, `site/robots.txt` and `site/sitemap.xml`, replace `https://emerger.vercel.app`
+3. You get an address like `https://emergerapp.vercel.app` (Project → Settings → Domains to change it or add your own domain).
+4. In `site/index.html`, `site/robots.txt` and `site/sitemap.xml`, replace `https://emergerapp.vercel.app`
    with your real address, and replace `YOUR-EMAIL@example.com` with your contact email.
    Every push to GitHub redeploys the site automatically.
 5. For search: **Google Search Console** → add your address → submit `/sitemap.xml`.

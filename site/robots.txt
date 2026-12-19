@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://emerger.vercel.app/sitemap.xml
+Sitemap: https://emergerapp.vercel.app/sitemap.xml
