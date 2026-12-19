@@ -1,7 +1,7 @@
 """Update notices: the app compares itself with the latest version in Supabase.
 
 Table app_release (one row, see supabase/setup.sql):
-    latest_version  newest version, e.g. "0.8.0"
+    latest_version  newest version, e.g. "1.0.0"
     min_version     anything older must update (the notice can't be closed)
     apk_url         https link to the new APK (opened in the browser to download)
     notes           "what's new", shown in the notice

@@ -22,9 +22,9 @@ create table if not exists public.app_release (
 );
 
 insert into public.app_release (id, latest_version, min_version, apk_url, notes, size_mb)
-values (1, '0.8.0', '0.0.0',
+values (1, '1.0.0', '0.0.0',
         'https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk',
-        'Update notices and ads managed online.', 70)
+        'First release.', 70)
 on conflict (id) do nothing;
 
 -- ------------------------------------------------------------------------ ads
