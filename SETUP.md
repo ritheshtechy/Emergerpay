@@ -63,7 +63,7 @@ It asks for a password (use a long one) and your name/city. Then:
 On Linux, WSL (Windows) or a Codespace, from the repository folder:
 
 ```bash
-pip install buildozer==1.6.0 cython==0.29.37
+tools/setup_build_machine.sh        # one time: system packages + build tools
 export EMERGER_KEYSTORE=/path/outside/the/project/emerger-release.jks
 export EMERGER_KEY_ALIAS=emerger
 read -rs EMERGER_KEYSTORE_PASSWORD && export EMERGER_KEYSTORE_PASSWORD

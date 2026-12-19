@@ -27,6 +27,19 @@ VERSION=$(python3 -c "import emergerpay; print(emergerpay.__version__)")
 grep -q "^version = $VERSION\$" buildozer.spec || die "buildozer.spec version doesn't match emergerpay/__init__.py ($VERSION)"
 grep -q '^SUPABASE_URL = ""' emergerpay/config.py && echo "warning: SUPABASE_URL is empty: no update notices or online ads in this build" >&2
 
+# Build tools installed by tools/setup_build_machine.sh
+[ -x "$HOME/.emerger-build/bin/buildozer" ] && export PATH="$HOME/.emerger-build/bin:$PATH"
+command -v buildozer >/dev/null || die "buildozer not found: run tools/setup_build_machine.sh first"
+if [ -z "${JAVA_HOME:-}" ] && [ -d /usr/lib/jvm/java-21-openjdk-amd64 ]; then
+  export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+fi
+# First build on this machine: let buildozer install the Android SDK parts
+# (buildozer.spec skips SDK updates to keep later builds fast and repeatable).
+if ! ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/* >/dev/null 2>&1; then
+  echo "First build here: downloading the Android SDK/NDK (this takes a while)..."
+  export APP_ANDROID_SKIP_UPDATE=False
+fi
+
 export P4A_RELEASE_KEYSTORE="$KS"
 export P4A_RELEASE_KEYALIAS="$EMERGER_KEY_ALIAS"
 export P4A_RELEASE_KEYSTORE_PASSWD="$EMERGER_KEYSTORE_PASSWORD"
