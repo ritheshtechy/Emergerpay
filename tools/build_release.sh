@@ -97,7 +97,16 @@ done
 APK=$(ls -t bin/*-"$VERSION"-*-release.apk 2>/dev/null | head -1)
 [ -n "$APK" ] || die "no signed release APK found in bin/"
 APKSIGNER=$(ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/apksigner | sort -V | tail -1)
-"$APKSIGNER" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)" || die "APK isn't signed"
+CERTS=$("$APKSIGNER" verify --print-certs "$APK") || die "APK isn't signed"
+echo "$CERTS" | grep -E "Signer #1 certificate (DN|SHA-256)"
+# EMerger's official signing key (SHA-256 of its certificate). Updates only install
+# over the app when signed with this key, so refuse anything else.
+OFFICIAL_SHA256=7095b380cb4e46337bcea58d3082983e2394d6c51d95eba46b1487ec544ffbd6
+GOT=$(echo "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+if [ "$GOT" != "$OFFICIAL_SHA256" ] && [ "${EMERGER_ALLOW_OTHER_KEY:-}" != "1" ]; then
+  rm -f "$APK"
+  die "this APK is signed with a different key ($GOT), not EMerger's official key ($OFFICIAL_SHA256). Wrong .jks file?"
+fi
 cp "$APK" bin/EMerger.apk
 echo
 echo "Signed release APK: bin/EMerger.apk (version $VERSION, $(du -m bin/EMerger.apk | cut -f1) MB)"

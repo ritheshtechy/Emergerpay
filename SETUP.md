@@ -53,6 +53,9 @@ keytool -genkeypair -v -keystore emerger-release.jks -alias emerger -keyalg RSA 
 It asks for a password (use a long one) and your name/city. Then:
 
 - Keep `emerger-release.jks` **outside** the project folder. Never commit it, email it or paste it in a chat.
+- EMerger's official key fingerprint (SHA-256) is
+  `70:95:B3:80:CB:4E:46:33:7B:CE:A5:8D:30:82:98:3E:23:94:D6:C5:1D:95:EB:A4:6B:14:87:EC:54:4F:FB:D6`.
+  `tools/build_release.sh` refuses to produce an APK signed with any other key.
 - Back it up in two places (e.g. a password manager and an offline USB drive), together with the password.
 - In Codespaces: right-click the file → **Download**, then delete it from the codespace.
 
