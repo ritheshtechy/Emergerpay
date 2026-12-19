@@ -9,7 +9,7 @@ from kivy.clock import Clock
 from kivy.metrics import dp, sp
 from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.carousel import Carousel
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
 from kivy.uix.widget import Widget
 from kivy.utils import escape_markup as esc
@@ -61,15 +61,30 @@ class HomeScreen(BaseScreen):
         b.clear_widgets()
         for tip in self._tips():
             b.add_widget(tip)
-        self.carousel = Carousel(direction="right", loop=False, size_hint_y=None, height=dp(268),
-                                 scroll_timeout=250, scroll_distance=dp(18))
+        self.carousel = K.SmoothCarousel(size_hint=(1, 1), pos_hint={"x": 0, "y": 0})
         for build in (self._dash_total, self._dash_bars, self._dash_top):
             self.carousel.add_widget(build())
         self.carousel.index = self.slide
         self.dots = K.Dots(3, self._go_slide)
         self.dots.select(self.slide)
         self.carousel.bind(index=lambda c, i: self._on_slide(i))
-        b.add_widget(self.carousel)
+        # card with a round arrow on each side edge; tap to go to the previous / next dashboard
+        deck = FloatLayout(size_hint_y=None, height=dp(268))
+        deck.add_widget(self.carousel)
+        self.prev_arrow, self.next_arrow = K.SlideArrow("left"), K.SlideArrow("right")
+        self.prev_arrow.bind(on_release=lambda *_: self._step(-1))
+        self.next_arrow.bind(on_release=lambda *_: self._step(1))
+        for arrow in (self.prev_arrow, self.next_arrow):
+            deck.add_widget(arrow)
+
+        def place(*_):
+            mid = deck.y + deck.height / 2 - dp(16)
+            self.prev_arrow.pos = (deck.x - dp(16), mid)      # half over the card edge
+            self.next_arrow.pos = (deck.right - dp(17), mid)
+        deck.bind(pos=place, size=place)
+        place()
+        self._show_arrows()
+        b.add_widget(deck)
         hold = AnchorLayout(size_hint_y=None, height=dp(16))
         hold.add_widget(self.dots)
         b.add_widget(hold)
@@ -104,12 +119,21 @@ class HomeScreen(BaseScreen):
 
     # ---------------------------------------------------------- dashboards
     def _go_slide(self, i):
+        i = max(0, min(len(self.carousel.slides) - 1, i))
         self.slide = i
         self.carousel.load_slide(self.carousel.slides[i])
+
+    def _step(self, d):
+        self._go_slide((self.carousel.index or 0) + d)
 
     def _on_slide(self, i):
         self.slide = i or 0
         self.dots.select(self.slide)
+        self._show_arrows()
+
+    def _show_arrows(self):
+        self.prev_arrow.show(self.slide > 0)
+        self.next_arrow.show(self.slide < len(self.carousel.slides) - 1)
 
     def _dash_total(self):
         a = app()
