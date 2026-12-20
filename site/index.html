@@ -12,11 +12,10 @@
 <link rel="icon" href="/images/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="EMerger">
 <meta property="og:title" content="EMerger – Track every UPI payment">
-<meta property="og:description" content="Free Android expense tracker for Google Pay, PhonePe, Paytm and cash. Your data stays on your phone.">
+<meta property="og:description" content="Track every UPI payment from Google Pay, PhonePe and Paytm. Share the payment screenshot to EMerger and it fills in the amount. Free, works offline, no password.">
 <meta property="og:url" content="https://emergerapp.vercel.app/">
 <meta property="og:image" content="https://emergerapp.vercel.app/images/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -24,9 +23,8 @@
 <meta property="og:locale" content="en_IN">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="EMerger – Track every UPI payment">
-<meta name="twitter:description" content="Free Android expense tracker for Google Pay, PhonePe, Paytm and cash.">
+<meta name="twitter:description" content="Track every UPI payment from Google Pay, PhonePe and Paytm. Share the payment screenshot to EMerger and it fills in the amount. Free, works offline, no password.">
 <meta name="twitter:image" content="https://emergerapp.vercel.app/images/og-image.png">
-
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -46,9 +44,9 @@
       "description": "Android app that tracks UPI payments from Google Pay, PhonePe, Paytm and other UPI apps by reading the shared payment receipt, plus cash expenses, categories, budgets and monthly insights.",
       "applicationCategory": "FinanceApplication",
       "operatingSystem": "Android 8.0 or newer",
-      "softwareVersion": "0.0.2",
+      "softwareVersion": "0.0.3",
       "downloadUrl": "https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk",
-      "fileSize": "70MB",
+      "fileSize": "63MB",
       "url": "https://emergerapp.vercel.app/",
       "image": "https://emergerapp.vercel.app/images/og-image.png",
       "screenshot": [
@@ -59,142 +57,23 @@
       ],
       "offers": {"@type": "Offer", "price": "0", "priceCurrency": "INR"},
       "inLanguage": ["en-IN", "ta-IN"]
-    },
-    {
-      "@type": "FAQPage",
-      "@id": "https://emergerapp.vercel.app/#faq",
-      "mainEntity": [
-        {"@type": "Question", "name": "Is EMerger free?",
-         "acceptedAnswer": {"@type": "Answer", "text": "Yes. EMerger is free to download and use. It shows a small ad banner and one ad a day."}},
-        {"@type": "Question", "name": "Which UPI apps does EMerger work with?",
-         "acceptedAnswer": {"@type": "Answer", "text": "Any UPI app that can share its payment receipt, such as Google Pay, PhonePe, Paytm, BHIM and bank apps. You can also upload a saved screenshot or type the payment in yourself."}},
-        {"@type": "Question", "name": "Does EMerger make payments or ask for my UPI PIN?",
-         "acceptedAnswer": {"@type": "Answer", "text": "No. EMerger never makes payments and never asks for your UPI PIN or bank details. You pay in your usual UPI app; EMerger only records the expense."}},
-        {"@type": "Question", "name": "Where is my data stored?",
-         "acceptedAnswer": {"@type": "Answer", "text": "Your expenses, payment details and receipt screenshots stay only on your phone. To use the app you create a profile with just your name and email (no password); we also receive daily counts of how often you open the app and how many expenses you add. Never amounts, payees or screenshots."}},
-        {"@type": "Question", "name": "Can I track cash expenses too?",
-         "acceptedAnswer": {"@type": "Answer", "text": "Yes. Tap Cash expense, enter the amount, what it was for and a category, and save."}},
-        {"@type": "Question", "name": "Why is EMerger not on the Play Store?",
-         "acceptedAnswer": {"@type": "Answer", "text": "EMerger is downloaded directly from this website as an APK file. Android asks you once to allow installing apps from your browser; after that it installs like any other app."}},
-        {"@type": "Question", "name": "What if EMerger reads the amount or time wrong?",
-         "acceptedAnswer": {"@type": "Answer", "text": "You always see the details before saving and can change any of them. If the ₹ sign may have been read as a 2, EMerger shows both amounts so you can tap the right one. If the time could not be read, it says so and you can set the date and time yourself."}},
-        {"@type": "Question", "name": "Does EMerger work offline?",
-         "acceptedAnswer": {"@type": "Answer", "text": "Yes. Reading receipts, adding expenses and insights all work without internet. Ads, update notices and confirming your profile code need a connection."}}
-      ]
     }
   ]
 }
 </script>
-
-<style>
-:root{--brand:#0e5a4d;--brand-dark:#0a4137;--deep:#062b25;--mint:#e5f0ec;--ink:#14211e;--muted:#56645f;--line:#e8e3d8;--bg:#f8f5ef;--gold:#c9a25b;--gold-dark:#b48d47;--radius:18px}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Arial,sans-serif;color:var(--ink);background:var(--bg);line-height:1.6;font-size:17px}
-img{max-width:100%;height:auto;display:block}
-a{color:var(--brand)}
-.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
-.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;background:#fff;padding:8px 12px;z-index:9}
-
-header.top{position:sticky;top:0;z-index:5;background:rgba(248,245,239,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-.top .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
-.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px;color:var(--ink);text-decoration:none}
-.logo img{width:36px;height:36px;border-radius:9px}
-nav a{margin-left:22px;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
-nav a:hover{color:var(--brand)}
-nav .cta{background:var(--brand);color:#fff;padding:9px 16px;border-radius:999px}
-nav .cta:hover{color:#fff;background:var(--brand-dark)}
-@media (max-width:760px){nav a:not(.cta){display:none}}
-
-.hero{background:radial-gradient(120% 90% at 85% 0%,#1d7a69 0%,transparent 55%),linear-gradient(160deg,var(--brand) 0%,var(--deep) 100%);color:#fff;padding:64px 0 0;overflow:hidden}
-.hero .wrap{display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:end}
-.hero h1{font-size:clamp(32px,5vw,52px);line-height:1.12;margin:0 0 16px;letter-spacing:-.5px}
-.hero p.lead{font-size:20px;color:#d6e9e3;margin:0 0 28px;max-width:560px}
-.badges{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 28px;padding:0;list-style:none}
-.badges li{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);padding:6px 12px;border-radius:999px;font-size:14px}
-.btn{display:inline-flex;align-items:center;gap:10px;background:var(--gold);color:var(--deep);font-weight:800;font-size:18px;padding:15px 26px;border-radius:14px;text-decoration:none;box-shadow:0 8px 24px rgba(0,0,0,.18)}
-.btn:hover{background:var(--gold-dark)}
-.btn svg{width:22px;height:22px}
-.btn.ghost{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.6);box-shadow:none;margin-left:10px}
-.btn.ghost:hover{background:rgba(255,255,255,.1)}
-.small{font-size:14px;color:#b9d6ce;margin-top:12px}
-.hero .phone{justify-self:center;margin-bottom:-6px}
-.phone{width:300px;border-radius:34px;background:#111;padding:10px 10px 0;box-shadow:0 30px 60px rgba(0,0,0,.35)}
-.phone img{border-radius:26px 26px 0 0}
-@media (max-width:860px){.hero .wrap{grid-template-columns:1fr}.hero{padding-top:44px}.btn.ghost{margin:12px 0 0}}
-
-section{padding:80px 0}
-section.alt{background:#fff}
-h2{font-size:clamp(28px,3.6vw,38px);line-height:1.2;margin:0 0 12px;letter-spacing:-.3px}
-.sub{color:var(--muted);font-size:18px;margin:0 0 40px;max-width:720px}
-
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
-@media (max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:560px){.grid{grid-template-columns:1fr}}
-.card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:24px}
-.card h3{margin:12px 0 6px;font-size:19px}
-.card p{margin:0;color:var(--muted);font-size:16px}
-.ic{width:46px;height:46px;border-radius:12px;background:var(--mint);color:var(--brand);display:grid;place-items:center}
-.ic svg{width:24px;height:24px}
-
-.steps{counter-reset:s;display:grid;grid-template-columns:repeat(4,1fr);gap:20px;list-style:none;padding:0;margin:0}
-@media (max-width:900px){.steps{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:560px){.steps{grid-template-columns:1fr}}
-.steps li{counter-increment:s;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
-.steps li::before{content:counter(s);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--brand);color:#fff;font-weight:800;margin-bottom:12px}
-.steps h3{margin:0 0 6px;font-size:18px}
-.steps p{margin:0;color:var(--muted);font-size:16px}
-.note{margin-top:22px;background:var(--mint);border-radius:14px;padding:16px 20px;color:var(--brand-dark)}
-
-.shots{display:flex;gap:22px;overflow-x:auto;padding:6px 4px 18px;scroll-snap-type:x mandatory}
-.shots figure{margin:0;flex:0 0 240px;scroll-snap-align:start}
-.shots img{border-radius:22px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(6,43,37,.12)}
-.shots figcaption{text-align:center;color:var(--muted);font-size:15px;margin-top:10px}
-
-.download{background:linear-gradient(160deg,var(--brand),var(--deep));color:#fff}
-.download .sub{color:#d6e9e3}
-.dl{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:start}
-@media (max-width:860px){.dl{grid-template-columns:1fr}}
-.dl ol{margin:0;padding-left:22px}
-.dl li{margin:0 0 10px}
-.meta{font-size:15px;color:#b9d6ce;margin:14px 0 0}
-.box{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);border-radius:var(--radius);padding:24px}
-.box h3{margin-top:0}
-
-details{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin:0 0 12px}
-summary{cursor:pointer;font-weight:700;font-size:18px;list-style:none}
-summary::-webkit-details-marker{display:none}
-summary::after{content:"+";float:right;color:var(--brand);font-weight:800}
-details[open] summary::after{content:"–"}
-details p{margin:10px 0 0;color:var(--muted)}
-
-.privacy h3{margin:26px 0 6px}
-.privacy p,.privacy li{color:var(--muted)}
-
-footer{background:var(--deep);color:#a9c2bb;padding:36px 0;font-size:15px}
-footer .wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
-footer a{color:#e6d3a8}
-
-.new{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
-@media (max-width:760px){.new{grid-template-columns:1fr}}
-.new .card{display:flex;gap:16px;align-items:flex-start}
-.new .ic{flex:0 0 46px}
-.new .card h3{margin:0 0 4px}
-.tag{display:inline-block;background:var(--gold);color:var(--deep);font-weight:800;font-size:13px;letter-spacing:.4px;padding:4px 10px;border-radius:999px;margin-bottom:12px}
-</style>
+<link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="top">
   <div class="wrap">
-    <a class="logo" href="/" aria-label="EMerger home"><img src="/images/icon-192.png" alt="" width="36" height="36">EMerger</a>
+    <a class="logo" href="/" aria-label="EMerger home"><img src="/images/icon-192.png" alt="" width="36" height="36"><span>EMerger</span></a>
     <nav aria-label="Main">
-      <a href="#features">Features</a>
-      <a href="#whats-new">What's new</a>
-      <a href="#how-it-works">How it works</a>
-      <a href="#faq">FAQ</a>
-      <a class="cta" href="#download">Download</a>
+      <a class="on" href="/" aria-current="page">Home</a>
+      <a href="/features">Features</a>
+      <a href="/contact">Contact</a>
+      <a class="cta" href="/download">Download</a>
     </nav>
   </div>
 </header>
@@ -212,8 +91,8 @@ footer a{color:#e6d3a8}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 11l6 6 6-6M4 21h16"/></svg>
         Download for Android
       </a>
-      <a class="btn ghost" href="#how-it-works">See how it works</a>
-      <p class="small"><span data-version>Version 0.0.2</span> · Android 8.0 or newer · <span data-size>about 70 MB</span></p>
+      <a class="btn ghost" href="/features">See all features</a>
+      <p class="small"><span data-version>Version 0.0.3</span> · Android 8.0 or newer · <span data-size>about 63 MB</span></p>
     </div>
     <div class="phone">
       <img src="/images/home.webp" width="400" height="820" alt="EMerger home screen showing this month's total and recent UPI and cash expenses" fetchpriority="high">
@@ -221,122 +100,30 @@ footer a{color:#e6d3a8}
   </div>
 </section>
 
-<section id="features" aria-labelledby="features-title">
+<section aria-labelledby="why-title">
   <div class="wrap">
-    <h2 id="features-title">Everything you need to know where your money goes</h2>
-    <p class="sub">EMerger brings payments from every UPI app and your cash spends together, so you always know what you spent this month.</p>
-    <div class="grid">
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg></div><h3>Add from a payment screenshot</h3><p>Share the receipt from any UPI app. EMerger reads the amount, who you paid, the date, time and UPI reference on your phone.</p></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg></div><h3>Cash expenses too</h3><p>Paid in cash? Type the amount on the big keypad, add what it was for, tap a category and save.</p></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg></div><h3>Dashboards on the home screen</h3><p>Swipe between this month's total, a daily, weekly or monthly bar chart, and your top payees and categories.</p></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg></div><h3>Insights &amp; budgets</h3><p>See spending by category, personal and business, set a monthly budget and get an alert at 80% and 100%.</p></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div><h3>Private by design</h3><p>No password: just your name and email. Your expenses and receipts stay on your phone. Lock the app with a PIN or your fingerprint.</p></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></div><h3>Search, edit &amp; export</h3><p>Find any payment by name, note or UPI reference, edit it any time, and export to CSV or PDF for your records or taxes.</p></article>
+    <h2 id="why-title">Why EMerger</h2>
+    <p class="sub">Every UPI payment and cash spend in one place, in about 5 seconds after you pay.</p>
+    <div class="points">
+      <article class="card"><h3>Share, don't type</h3><p>Share the payment screenshot from any UPI app. Amount, payee, date and time fill in by themselves.</p></article>
+      <article class="card"><h3>See where money goes</h3><p>Dashboards, categories, budgets and monthly insights. Export any dates to PDF or CSV.</p></article>
+      <article class="card"><h3>Private and free</h3><p>No password, no bank login. Your expenses stay on your phone. <a href="/features">All features ›</a></p></article>
     </div>
   </div>
 </section>
 
-<section id="whats-new" class="alt" aria-labelledby="new-title">
+<section id="contact" class="alt" aria-labelledby="contact-title">
   <div class="wrap">
-    <span class="tag">VERSION 0.0.3</span>
-    <h2 id="new-title">What's new in this update</h2>
-    <p class="sub">A step-by-step tutorial, a simple profile and smoother dashboards. Install it over the old version: your expenses are kept.</p>
-    <div class="new">
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></div><div><h3>Step-by-step tutorial</h3><p>Example screens with arrows show how to share a receipt from your UPI app, then a quick tour points out every important button. Watch it again any time from Settings.</p></div></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg></div><div><h3>Your profile and code</h3><p>Just your name and email, no password. You get a 5-digit EMerger code. Change or delete your profile any time in Settings.</p></div></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg></div><div><h3>Smoother dashboards</h3><p>Swipe between dashboards with a light touch, or tap the round arrows on each side. The first card now shows everything you have spent since you installed the app.</p></div></article>
-      <article class="card"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></div><div><h3>Clear terms and privacy</h3><p>New Terms &amp; Conditions and Privacy Policy explain exactly what we collect (name, email, app opens and entry counts) and what we never collect.</p></div></article>
+    <h2 id="contact-title">Contact us</h2>
+    <p class="sub">We usually reply within 7 days.</p>
+    <div class="contact-card">
+      <div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></div>
+      <div>
+        <h3>EMerger Support</h3>
+        <p>Questions, ideas, a receipt that isn't read right, or a privacy request: write to us.</p>
+        <a class="mail" href="mailto:emergerapps@gmail.com">emergerapps@gmail.com</a>
+      </div>
     </div>
-  </div>
-</section>
-
-<section id="how-it-works" aria-labelledby="how-title">
-  <div class="wrap">
-    <h2 id="how-title">How to use EMerger</h2>
-    <p class="sub">It takes about 5 seconds after each payment. No bank login, no SMS reading, no UPI PIN.</p>
-    <ol class="steps">
-      <li><h3>Pay as usual</h3><p>Pay in Google Pay, PhonePe, Paytm, BHIM or your bank's UPI app.</p></li>
-      <li><h3>Tap Share</h3><p>On the payment success screen, tap Share and choose EMerger from the list.</p></li>
-      <li><h3>Check the details</h3><p>EMerger fills in the amount, who you paid, and the date and time. Fix anything if needed.</p></li>
-      <li><h3>Pick a category</h3><p>Tap Food, Transport, Bills or your own category and tap Confirm. That's it.</p></li>
-    </ol>
-    <p class="note"><strong>Other ways to add:</strong> open EMerger, tap the green <strong>+</strong> button, then <em>Add from receipt</em> to upload a saved screenshot, or <em>Cash expense</em> for cash.</p>
-  </div>
-</section>
-
-<section id="screenshots" aria-labelledby="shots-title">
-  <div class="wrap">
-    <h2 id="shots-title">See EMerger in action</h2>
-    <p class="sub">Simple screens, big numbers, no clutter.</p>
-    <div class="shots">
-      <figure><img src="/images/home.webp" width="400" height="820" loading="lazy" alt="Home screen with this month's total and recent expenses"><figcaption>This month at a glance</figcaption></figure>
-      <figure><img src="/images/bars.webp" width="400" height="820" loading="lazy" alt="Daily spending bar chart comparing today with yesterday"><figcaption>Daily, weekly &amp; monthly charts</figcaption></figure>
-      <figure><img src="/images/receipt.webp" width="400" height="820" loading="lazy" alt="Amount, payee, date and time filled in from a Google Pay receipt"><figcaption>Details filled in from the receipt</figcaption></figure>
-      <figure><img src="/images/cash.webp" width="400" height="820" loading="lazy" alt="Cash expense with a big keypad, reason and category"><figcaption>Add a cash expense</figcaption></figure>
-      <figure><img src="/images/insights.webp" width="400" height="820" loading="lazy" alt="Monthly insights with a spending chart by category"><figcaption>Insights by category</figcaption></figure>
-      <figure><img src="/images/history.webp" width="400" height="820" loading="lazy" alt="Expense history grouped by day with search and filters"><figcaption>History with search and filters</figcaption></figure>
-    </div>
-  </div>
-</section>
-
-<section id="download" class="download" aria-labelledby="download-title">
-  <div class="wrap dl">
-    <div>
-      <h2 id="download-title">Download EMerger for Android</h2>
-      <p class="sub">Free download. Install it straight from this page in under a minute.</p>
-      <a class="btn" href="https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk" data-apk>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 11l6 6 6-6M4 21h16"/></svg>
-        Download APK
-      </a>
-      <p class="meta"><span data-version>Version 0.0.2</span> · Android 8.0 or newer · <span data-size>about 70 MB</span></p>
-      <p class="meta" data-notes hidden></p>
-    </div>
-    <div class="box">
-      <h3>How to install</h3>
-      <ol>
-        <li>Tap <strong>Download APK</strong>.</li>
-        <li>When it finishes, open the file from your notifications or the Downloads folder.</li>
-        <li>If Android asks, allow <strong>Install unknown apps</strong> for your browser. This is needed for apps downloaded outside the Play Store.</li>
-        <li>Tap <strong>Install</strong>, then <strong>Open</strong>.</li>
-      </ol>
-      <p class="meta">Updating? Install the new version over the old one. Your expenses are kept.</p>
-    </div>
-  </div>
-</section>
-
-<section id="faq" class="alt" aria-labelledby="faq-title">
-  <div class="wrap">
-    <h2 id="faq-title">Frequently asked questions</h2>
-    <p class="sub">Quick answers about EMerger.</p>
-    <details><summary>Is EMerger free?</summary><p>Yes. EMerger is free to download and use. It shows a small ad banner and one ad a day.</p></details>
-    <details><summary>Which UPI apps does EMerger work with?</summary><p>Any UPI app that can share its payment receipt, such as Google Pay, PhonePe, Paytm, BHIM and bank apps. You can also upload a saved screenshot or type the payment in yourself.</p></details>
-    <details><summary>Does EMerger make payments or ask for my UPI PIN?</summary><p>No. EMerger never makes payments and never asks for your UPI PIN or bank details. You pay in your usual UPI app; EMerger only records the expense.</p></details>
-    <details><summary>Where is my data stored?</summary><p>Your expenses, payment details and receipt screenshots stay only on your phone. To use the app you create a profile with just your name and email (no password); we also receive daily counts of how often you open the app and how many expenses you add. Never amounts, payees or screenshots.</p></details>
-    <details><summary>Can I track cash expenses too?</summary><p>Yes. Tap Cash expense, enter the amount, what it was for and a category, and save.</p></details>
-    <details><summary>Why is EMerger not on the Play Store?</summary><p>EMerger is downloaded directly from this website as an APK file. Android asks you once to allow installing apps from your browser; after that it installs like any other app.</p></details>
-    <details><summary>What if EMerger reads the amount or time wrong?</summary><p>You always see the details before saving and can change any of them. If the ₹ sign may have been read as a 2, EMerger shows both amounts so you can tap the right one. If the time could not be read, it says so and you can set the date and time yourself.</p></details>
-    <details><summary>Does EMerger work offline?</summary><p>Yes. Reading receipts, adding expenses and insights all work without internet. Ads, update notices and confirming your profile code need a connection.</p></details>
-  </div>
-</section>
-
-<section id="privacy" class="privacy" aria-labelledby="privacy-title">
-  <div class="wrap">
-    <h2 id="privacy-title">Privacy in short</h2>
-    <p class="sub">Read the full <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms &amp; Conditions</a>.</p>
-    <h3>What we collect</h3>
-    <p>Only your name and email address (to tell you about app updates), your 5-digit EMerger code, and, for each day, how many times you open the app and how many expenses you add. These are counts only.</p>
-    <h3>What we never collect</h3>
-    <p>Payment amounts, who you paid, UPI IDs, bank details, your UPI PIN, or your receipt screenshots. Your expenses and screenshots are stored only on your phone and read there with Google ML Kit, offline.</p>
-    <h3>Ads</h3>
-    <p>EMerger shows ads for myjobhunter.in. The app downloads the ad pictures; nothing about you or your expenses is sent to the advertiser.</p>
-    <h3>Your control</h3>
-    <ul>
-      <li>Change your name or email, or delete your profile and usage counts, in Settings › Profile.</li>
-      <li>Export your expenses to CSV or PDF, or delete them, in Settings › Data.</li>
-      <li>Uninstalling the app deletes all its data from your phone.</li>
-    </ul>
-    <h3>Contact and grievances</h3>
-    <p>EMerger Support: <a href="mailto:emergerapps@gmail.com">emergerapps@gmail.com</a>. We reply within 7 days and resolve within 30 days.</p>
   </div>
 </section>
 </main>
@@ -344,7 +131,7 @@ footer a{color:#e6d3a8}
 <footer>
   <div class="wrap">
     <span>© 2026 EMerger · UPI expense tracker for Android</span>
-    <span><a href="#download">Download</a> · <a href="#faq">FAQ</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></span>
+    <span><a href="/">Home</a> · <a href="/features">Features</a> · <a href="/download">Download</a> · <a href="/contact">Contact</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></span>
   </div>
 </footer>
 <script src="/config.js"></script>

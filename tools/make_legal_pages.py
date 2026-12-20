@@ -36,7 +36,8 @@ header{{background:var(--deep);color:#fff}}
 header .wrap{{display:flex;align-items:center;justify-content:space-between;height:64px}}
 header a{{color:#fff;text-decoration:none;font-weight:800;font-size:20px;display:flex;align-items:center;gap:10px}}
 header a img{{width:32px;height:32px;border-radius:8px}}
-header nav a{{font-size:15px;font-weight:600;color:#e6d3a8}}
+header nav a{{font-size:15px;font-weight:600;color:#e6d3a8;margin-left:18px}}
+@media (max-width:520px){{header nav a{{margin-left:10px;font-size:13px}}}}
 .wrap{{max-width:820px;margin:0 auto;padding:0 20px}}
 h1{{font-size:clamp(30px,4.5vw,42px);line-height:1.15;margin:44px 0 6px}}
 .updated{{color:var(--muted);margin:0 0 28px}}
@@ -52,7 +53,7 @@ footer a{{color:#e6d3a8}}
 </head>
 <body>
 <header><div class="wrap"><a href="/"><img src="/images/icon-192.png" alt="" width="32" height="32">EMerger</a>
-<nav><a href="/{other_slug}">{other_title}</a></nav></div></header>
+<nav><a href="/">Home</a><a href="/features">Features</a><a href="/contact">Contact</a><a href="/download">Download</a></nav></div></header>
 <main class="wrap">
 <h1>{title}</h1>
 <p class="updated">Last updated: {updated} · The same text is in the app (Settings › About).</p>
@@ -60,8 +61,8 @@ footer a{{color:#e6d3a8}}
 <p class="other">See also our <a href="/{other_slug}">{other_title}</a>. Contact: {contact_name},
 <a href="mailto:{email}">{email}</a>.</p>
 </main>
-<footer><div class="wrap">© 2026 EMerger · <a href="/">Home</a> · <a href="/terms">Terms</a> ·
-<a href="/privacy">Privacy</a></div></footer>
+<footer><div class="wrap">© 2026 EMerger · <a href="/">Home</a> · <a href="/features">Features</a> · <a href="/download">Download</a> ·
+<a href="/contact">Contact</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></div></footer>
 </body>
 </html>
 """
