@@ -114,7 +114,7 @@ The APK lands in `bin/`. It is about 67 MB, mostly the offline text-recognition 
 - **One action per payment.** Sharing the receipt is manual. Automatic capture would come from payment notifications (needs Notification access) or bank SMS (needs Google Play's "SMS-based money management" approval).
 - **No cloud backup** (no accounts): users keep copies with Export. The hardened backend in `emergerpay/server/` can bring back optional accounts later.
 - **Accessibility:** Kivy doesn't work properly with TalkBack.
-- **Tamil:** only the main labels are translated, and switching language needs an app restart.
+- **Tamil:** shown as "Coming soon" in Settings › Language (only the main labels are translated so far). To turn it on, add "ta" to `AVAILABLE` in `emergerpay/ui/i18n.py`.
 - **iOS:** not built.
 - **Encryption at rest:** the database relies on Android's file-based encryption.
 

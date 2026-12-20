@@ -207,16 +207,27 @@ class LanguagePage(Page):
     title = "Language"
 
     def refresh(self):
-        from .i18n import LANGUAGES, get_language
+        from kivy.uix.label import Label
+
+        from .i18n import AVAILABLE, LANGUAGES, get_language
 
         a = app()
         b = self.body
         b.clear_widgets()
         rows = []
         for code, name in LANGUAGES.items():
+            if code not in AVAILABLE:                     # not translated yet
+                soon = Label(text="[b]Coming soon[/b]", markup=True, font_size=sp(11.5), color=T.AMBER_INK,
+                             size_hint_x=None, width=dp(96), halign="right", valign="middle")
+                soon.bind(size=lambda w, v: setattr(w, "text_size", v))
+                r = K.SettingRow("", f"[color=97a19d]{name} (Tamil)[/color]" if code == "ta" else name,
+                                 "Being translated", chevron=False,
+                                 right=soon)
+                r.bind(on_release=lambda *_: toast("Tamil is coming soon in an update"))
+                rows.append(r)
+                continue
             radio = Radio(active=code == get_language())
-            label = "தமிழ் (Tamil)" if code == "ta" else name
-            r = K.SettingRow("", label, chevron=False, right=radio)
+            r = K.SettingRow("", name, chevron=False, right=radio)
             r.bind(on_release=lambda _r, c=code: (a.set_language(c), self.refresh()))
             rows.append(r)
         b.add_widget(K.list_card(rows))
