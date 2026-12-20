@@ -32,7 +32,7 @@ def main():
     d.text((70, 380), "Share a receipt from Google Pay, PhonePe or Paytm.", font=font(False, 28), fill=light)
     d.text((70, 418), "Amount, payee and time fill in by themselves.", font=font(False, 28), fill=light)
     d.rounded_rectangle((70, 500, 470, 560), radius=30, fill=gold)
-    d.text((270, 530), "Free for Android  ·  0.0.2", font=font(True, 26), fill=bottom, anchor="mm")
+    d.text((270, 530), "Free for Android  ·  Works offline", font=font(True, 26), fill=bottom, anchor="mm")
     for i, (name, x, y) in enumerate((("bars", 820, 110), ("home", 930, 60))):
         shot = Image.open(os.path.join(IMG, f"{name}.webp")).convert("RGB").resize((240, 492))
         mask = Image.new("L", shot.size, 0)

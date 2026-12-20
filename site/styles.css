@@ -6,6 +6,7 @@ img{max-width:100%;height:auto;display:block}
 a{color:var(--brand)}
 .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
 .skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;background:#fff;padding:8px 12px;z-index:9}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 header.top{position:sticky;top:0;z-index:5;background:rgba(248,245,239,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 .top .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
@@ -111,4 +112,11 @@ nav a.cta.on{color:#fff}
 .mail:hover{text-decoration:underline}
 .contact-list{margin:22px 0 0;padding-left:20px;color:var(--muted);max-width:760px}
 .contact-list li{margin:0 0 8px}
+.download-page{padding-top:64px}
+.download-page h1{font-size:clamp(30px,4.6vw,46px);line-height:1.15;margin:0 0 12px}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.btn.brand{background:var(--brand);color:#fff}
+.btn.brand:hover{background:var(--brand-dark)}
+.btn.outline{background:transparent;color:var(--brand);border:2px solid var(--brand);box-shadow:none}
+.btn.outline:hover{background:var(--mint)}
 @media (max-width:560px){.contact-card{grid-template-columns:1fr;gap:12px;padding:22px}.mail{font-size:18px}}

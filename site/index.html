@@ -20,20 +20,34 @@
 <meta property="og:image" content="https://emergerapp.vercel.app/images/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="EMerger Android UPI expense tracker app preview showing monthly totals and spending chart">
 <meta property="og:locale" content="en_IN">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="EMerger – Track every UPI payment">
+<meta name="twitter:title" content="EMerger – UPI Expense Tracker App for Android">
 <meta name="twitter:description" content="Track every UPI payment from Google Pay, PhonePe and Paytm. Share the payment screenshot to EMerger and it fills in the amount. Free, works offline, no password.">
 <meta name="twitter:image" content="https://emergerapp.vercel.app/images/og-image.png">
+<meta name="twitter:image:alt" content="EMerger Android UPI expense tracker app preview showing monthly totals and spending chart">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@graph": [
     {
+      "@type": "Organization",
+      "@id": "https://emergerapp.vercel.app/#org",
+      "name": "EMerger",
+      "url": "https://emergerapp.vercel.app/",
+      "logo": "https://emergerapp.vercel.app/images/icon-192.png",
+      "email": "emergerapps@gmail.com",
+      "sameAs": [
+        "https://github.com/ritheshtechy/Emergerpay"
+      ]
+    },
+    {
       "@type": "WebSite",
       "@id": "https://emergerapp.vercel.app/#website",
       "url": "https://emergerapp.vercel.app/",
       "name": "EMerger",
+      "publisher": {"@id": "https://emergerapp.vercel.app/#org"},
       "inLanguage": "en-IN"
     },
     {
@@ -41,10 +55,11 @@
       "@id": "https://emergerapp.vercel.app/#app",
       "name": "EMerger",
       "alternateName": "EMerger UPI Expense Tracker",
-      "description": "Android app that tracks UPI payments from Google Pay, PhonePe, Paytm and other UPI apps by reading the shared payment receipt, plus cash expenses, categories, budgets and monthly insights.",
+      "description": "Free offline Android expense tracker for UPI payments from Google Pay, PhonePe, Paytm and BHIM via receipt screenshot sharing, plus cash expenses, budgets and CSV/PDF export.",
       "applicationCategory": "FinanceApplication",
       "operatingSystem": "Android 8.0 or newer",
       "softwareVersion": "0.0.3",
+      "dateModified": "2026-12-20",
       "downloadUrl": "https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk",
       "fileSize": "63MB",
       "url": "https://emergerapp.vercel.app/",
@@ -55,6 +70,16 @@
         "https://emergerapp.vercel.app/images/insights.webp",
         "https://emergerapp.vercel.app/images/bars.webp"
       ],
+      "featureList": [
+        "Read UPI payment receipts from Google Pay, PhonePe, Paytm and BHIM offline",
+        "Track cash expenses alongside UPI payments",
+        "Daily, weekly and monthly spending dashboards",
+        "Custom categories and monthly budget alerts",
+        "Export expenses to CSV or PDF",
+        "Local-only storage with PIN and fingerprint app lock"
+      ],
+      "author": {"@id": "https://emergerapp.vercel.app/#org"},
+      "publisher": {"@id": "https://emergerapp.vercel.app/#org"},
       "offers": {"@type": "Offer", "price": "0", "priceCurrency": "INR"},
       "inLanguage": "en-IN"
     }
@@ -105,14 +130,30 @@
     <h2 id="why-title">Why EMerger</h2>
     <p class="sub">Every UPI payment and cash spend in one place, in about 5 seconds after you pay.</p>
     <div class="points">
-      <article class="card"><h3>Share, don't type</h3><p>Share the payment screenshot from any UPI app. Amount, payee, date and time fill in by themselves.</p></article>
-      <article class="card"><h3>See where money goes</h3><p>Dashboards, categories, budgets and monthly insights. Export any dates to PDF or CSV.</p></article>
-      <article class="card"><h3>Private and free</h3><p>No password, no bank login. Your expenses stay on your phone. <a href="/features">All features ›</a></p></article>
+      <article class="card"><h3>Share, don't type</h3><p>Share the payment screenshot from Google Pay, PhonePe, Paytm, BHIM or any bank UPI app. Amount, payee, date and time fill in by themselves.</p></article>
+      <article class="card"><h3>See where money goes</h3><p>Dashboards, categories, monthly budgets and insights. Export any date range to PDF or CSV for your records or taxes.</p></article>
+      <article class="card"><h3>Private and free</h3><p>No password, no bank login, no UPI PIN needed. Your expenses stay on your phone. <a href="/features">All features ›</a></p></article>
     </div>
   </div>
 </section>
 
-<section id="contact" class="alt" aria-labelledby="contact-title">
+<section id="how-it-works" class="alt" aria-labelledby="how-title">
+  <div class="wrap">
+    <h2 id="how-title">How EMerger tracks UPI payments</h2>
+    <p class="sub">Works with any UPI app on Android 8.0 or newer, even without internet.</p>
+    <ol class="steps">
+      <li><h3>Pay as usual</h3><p>Make your payment in Google Pay, PhonePe, Paytm, BHIM or any bank app.</p></li>
+      <li><h3>Share the receipt</h3><p>Tap Share on the payment screen and choose EMerger, or upload a saved screenshot.</p></li>
+      <li><h3>Check the details</h3><p>EMerger reads the amount, payee, date and UPI reference offline on your phone.</p></li>
+      <li><h3>Pick a category</h3><p>Save in one tap, watch monthly budgets and export to CSV or PDF anytime.</p></li>
+    </ol>
+    <div class="note">
+      <strong>Paid in cash?</strong> Tap <em>Cash expense</em> to log rupee spends alongside your UPI history. <a href="/features#screenshots">See app screenshots</a> · <a href="/download">Download EMerger APK</a> · <a href="/contact#faq">Read FAQ</a>
+    </div>
+  </div>
+</section>
+
+<section id="contact" aria-labelledby="contact-title">
   <div class="wrap">
     <h2 id="contact-title">Contact us</h2>
     <p class="sub">We usually reply within 7 days.</p>
