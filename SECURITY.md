@@ -2,7 +2,7 @@
 
 EMerger never moves money and never asks for a UPI PIN, card or bank login. What it protects is people's spending history: amounts, who they paid and receipt screenshots.
 
-**The app has no account and no login. EMerger's own code connects to the internet only to download the myjobhunter.in ads (see below).** Receipts are read on the device and the data lives in the app's private storage, so the biggest privacy risk, data on a server, doesn't exist.
+**The app has no password or login. EMerger's own code connects to the internet to download ads and update notices, and to store the user's profile (name, email, 5-digit code) and daily counts of app opens and expenses added in Supabase (see Profiles below). Amounts, payees, UPI IDs, notes and screenshots never leave the phone.** Receipts are read on the device and the data lives in the app's private storage, so the biggest privacy risk, data on a server, doesn't exist.
 
 One caveat: Google's ML Kit library, which reads the screenshots offline, adds the INTERNET permission to the app and may send Google anonymous usage statistics. It doesn't send your screenshots or text. Mention this in the privacy policy and the Play Data safety form.
 
@@ -32,7 +32,8 @@ The backend in `emergerpay/server/` (OTP login and cloud backup) **isn't used by
 - **Container:** runs as an unprivileged user, with pinned dependencies (`emergerpay/server/requirements.txt`).
 
 ### Android app
-- **No uploads by EMerger:** no login, sync or uploads. The only downloads are the ads (below). ML Kit also uses the INTERNET permission (usage statistics only).
+- **Profiles (supabase/profiles.sql):** the only upload. The public key cannot read or list the `app_users` / `app_usage` tables (RLS on, no policies, grants revoked); the app can only call four SECURITY DEFINER functions. Each phone holds a random 32-byte token; Supabase stores only its SHA-256, and update / usage / delete calls must present it, so nobody can change or delete another person's profile. Codes are unique (primary key, retry on clash); a brake limits sign-ups to 60 a minute. Delete my profile removes the row and its usage counts (cascade). Tested against PostgreSQL 16.
+- **Downloads:** the ads and the latest-version row (below). ML Kit also uses the INTERNET permission (usage statistics only).
 - **Supabase (update notices + ads):** the app and website only READ two tables (`app_release`, `ads`) with the project's public key. `supabase/setup.sql` turns on row-level security with select-only policies and revokes insert/update/delete from the public roles (tested on PostgreSQL). The app refuses a `secret`/`service_role` key in its settings, only accepts an `https://<project>` address, caps replies at 64 KB, and accepts ad pictures only from the project's host (or myjobhunter.in) and links/APK links only over https. Update notices open the APK link in the browser; Android still asks the user to install, and only an APK signed with the same key installs over the app. Anyone with your Supabase login controls the ads and update notices: use a strong password and two-factor sign-in.
 - **Official signing certificate (SHA-256):** `70:95:B3:80:CB:4E:46:33:7B:CE:A5:8D:30:82:98:3E:23:94:D6:C5:1D:95:EB:A4:6B:14:87:EC:54:4F:FB:D6`. Genuine EMerger APKs are signed with this key; anyone can check with `apksigner verify --print-certs EMerger.apk`. The build script refuses other keys.
 - **Signing key:** made by you and kept outside the repository (`*.jks`, `*.keystore` are git-ignored; `tools/build_release.sh` refuses a key inside the project and reads passwords from environment variables).

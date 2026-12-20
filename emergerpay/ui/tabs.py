@@ -9,13 +9,13 @@ from kivy.clock import Clock
 from kivy.metrics import dp, sp
 from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.carousel import Carousel
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
 from kivy.uix.widget import Widget
 from kivy.utils import escape_markup as esc
 
-from ..core.insights import (PAID, compare_bar, month_bounds, month_key, monthly_budget, monthly_summary,
-                             shift_month, spend_series)
+from ..core.insights import (PAID, all_time_total, compare_bar, month_bounds, month_key, monthly_budget,
+                             monthly_summary, shift_month, spend_series)
 from . import kit as K
 from . import theme as T
 from .i18n import _
@@ -61,15 +61,32 @@ class HomeScreen(BaseScreen):
         b.clear_widgets()
         for tip in self._tips():
             b.add_widget(tip)
-        self.carousel = Carousel(direction="right", loop=False, size_hint_y=None, height=dp(268),
-                                 scroll_timeout=250, scroll_distance=dp(18))
+        self.carousel = K.SmoothCarousel(size_hint=(1, 1), pos_hint={"x": 0, "y": 0})
         for build in (self._dash_total, self._dash_bars, self._dash_top):
             self.carousel.add_widget(build())
         self.carousel.index = self.slide
         self.dots = K.Dots(3, self._go_slide)
         self.dots.select(self.slide)
         self.carousel.bind(index=lambda c, i: self._on_slide(i))
-        b.add_widget(self.carousel)
+        # card with a round arrow on each side edge; tap to go to the previous / next dashboard
+        deck = FloatLayout(size_hint_y=None, height=dp(268))
+        deck.add_widget(self.carousel)
+        self.prev_arrow, self.next_arrow = K.SlideArrow("left"), K.SlideArrow("right")
+        self.prev_arrow.bind(on_release=lambda *_: self._step(-1))
+        self.next_arrow.bind(on_release=lambda *_: self._step(1))
+        for arrow in (self.prev_arrow, self.next_arrow):
+            deck.add_widget(arrow)
+
+        def place(*_, prev=self.prev_arrow, nxt=self.next_arrow):
+            # this deck's own arrows (an older deck from a previous redraw must not move the new ones)
+            mid = deck.y + deck.height / 2 - dp(16)
+            prev.pos = (deck.x - dp(16), mid)                  # half over the card edge
+            nxt.pos = (deck.x + deck.width - dp(17), mid)        # x + width: "right" can lag a layout pass
+        deck.bind(pos=place, size=place)
+        self.deck = deck
+        place()
+        self._show_arrows()
+        b.add_widget(deck)
         hold = AnchorLayout(size_hint_y=None, height=dp(16))
         hold.add_widget(self.dots)
         b.add_widget(hold)
@@ -104,12 +121,21 @@ class HomeScreen(BaseScreen):
 
     # ---------------------------------------------------------- dashboards
     def _go_slide(self, i):
+        i = max(0, min(len(self.carousel.slides) - 1, i))
         self.slide = i
         self.carousel.load_slide(self.carousel.slides[i])
+
+    def _step(self, d):
+        self._go_slide((self.carousel.index or 0) + d)
 
     def _on_slide(self, i):
         self.slide = i or 0
         self.dots.select(self.slide)
+        self._show_arrows()
+
+    def _show_arrows(self):
+        self.prev_arrow.show(self.slide > 0)
+        self.next_arrow.show(self.slide < len(self.carousel.slides) - 1)
 
     def _dash_total(self):
         a = app()
@@ -129,8 +155,24 @@ class HomeScreen(BaseScreen):
         card.add_widget(Widget())
         card.add_widget(K.label(K.big_money(s.total), size=sp(40), bold=True))
         card.add_widget(Widget())
-        card.add_widget(K.label(f"Personal {_rs(s.personal_total)} · Business {_rs(s.business_total)}",
-                                size=sp(12.5), color=(1, 1, 1, 0.82)))
+        # bottom row: personal / business on the left, everything since install on the right
+        all_total, _all_n = all_time_total(a.db)
+        bottom = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
+        split = Label(text=f"Personal {_rs(s.personal_total)} · Business {_rs(s.business_total)}",
+                      font_size=sp(12.5), color=(1, 1, 1, 0.82), halign="left", valign="bottom")
+        split.bind(size=lambda w, v: setattr(w, "text_size", v))
+        bottom.add_widget(split)
+        overall = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(112))
+        cap = Label(text=_("All time"), font_size=sp(11), color=(1, 1, 1, 0.72), halign="right", valign="bottom")
+        cap.bind(size=lambda w, v: setattr(w, "text_size", v))
+        amt = Label(text=f"[b]{_rs(all_total)}[/b]", markup=True, font_size=sp(16), color=T.WHITE,
+                    halign="right", valign="bottom", shorten=True, shorten_from="right")
+        amt.bind(size=lambda w, v: setattr(w, "text_size", v))
+        overall.add_widget(cap)
+        overall.add_widget(amt)
+        self.all_time_label = amt
+        bottom.add_widget(overall)
+        card.add_widget(bottom)
         limit = monthly_budget(a.db)
         if limit:
             card.add_widget(K.spacer(dp(6)))
@@ -591,12 +633,19 @@ class SettingsScreen(BaseScreen):
         a = app()
         b = self.body
         b.clear_widgets()
+        from ..core import profile as P
+
         rows = []
+        prof = P.load(a.db)
+        if prof is not None:
+            pr = K.SettingRow("user", f"{esc(prof.name)}", f"Profile · Code {prof.code}")
+            pr.bind(on_release=lambda *_: a.go("profile_page"))
+            b.add_widget(K.list_card([pr]))
         for icon_name, title, sub, page in (
                 ("lock", "Security", "PIN or fingerprint lock, screen privacy", "security_page"),
                 ("settings", "Preferences", "Budget, categories, language, reminders", "prefs_page"),
                 ("export", "Data", "Export to CSV or PDF, payees, delete", "data_page"),
-                ("info", "About", "Privacy policy, updates, error log", "about_page")):
+                ("info", "About", "Tutorial, terms, privacy, updates", "about_page")):
             r = K.SettingRow(icon_name, title, sub)
             r.bind(on_release=lambda _r, pg=page: a.go(pg))
             rows.append(r)

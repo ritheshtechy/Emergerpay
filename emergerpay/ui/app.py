@@ -14,6 +14,7 @@ from kivy.core.window import Window
 from kivy.uix.screenmanager import NoTransition, ScreenManager, SlideTransition
 
 from .. import APP_NAME
+from ..core import profile
 from ..core.ads import ADS_URL, popup_due
 from ..core.export import export_csv, export_pdf
 from ..core.insights import budget_alerts, month_bounds, month_key, shift_month
@@ -26,6 +27,9 @@ from ..platform import get_platform
 from . import theme as T
 from .i18n import set_language
 from .pages import PAGES
+from .onboarding import ONBOARD_SCREENS
+from .tutorial import TUTORIAL_SCREENS
+from .export_page import EXPORT_SCREENS
 from .screens import BudgetsScreen, CategoriesScreen, LockScreen, PayeesScreen, ResultScreen, StatusCheckScreen
 from .tabs import HistoryScreen, HomeScreen, InsightsScreen, SettingsScreen
 from .widgets import toast
@@ -174,7 +178,7 @@ class EMergerPayApp(App):
             "lock": LockScreen, "home": HomeScreen, "status_check": StatusCheckScreen,
             "result": ResultScreen, "history": HistoryScreen,
             "insights": InsightsScreen, "categories": CategoriesScreen, "budgets": BudgetsScreen,
-            "payees": PayeesScreen, "settings": SettingsScreen, **PAGES,
+            "payees": PayeesScreen, "settings": SettingsScreen, **PAGES, **ONBOARD_SCREENS, **TUTORIAL_SCREENS, **EXPORT_SCREENS,
         }, transition=SlideTransition(duration=0.18))
         Window.bind(on_keyboard=self._on_key)
         return self.sm
@@ -185,6 +189,7 @@ class EMergerPayApp(App):
         shared = self.platform.take_shared()
         if shared is not None:
             self._pending_share = shared
+        profile.count(self.db, "opens")
         if self.lock.enabled:
             self.show_lock()
         else:
@@ -193,6 +198,7 @@ class EMergerPayApp(App):
         Clock.schedule_once(lambda dt: self._after_start(), 0.6)
 
     def _after_start(self) -> None:
+        self.sync_profile()
         self.refresh_ads()
         self.check_updates()
         self.platform.request_notifications()
@@ -218,8 +224,11 @@ class EMergerPayApp(App):
         self.sm.current = name
 
     def go_back(self) -> bool:
-        if self.sm.current in ("home", "lock"):
+        if self.sm.current in ("home", "lock", "onboard"):
             return False
+        if self.sm.current == "tutorial":
+            self.tutorial_finished(tour=False)
+            return True
         if self.sm.current in ("status_check",):
             return True  # must answer
         if self.sm.current in ("result",) or not self.stack:
@@ -270,14 +279,92 @@ class EMergerPayApp(App):
             return
         self.enter_home()
 
-    def enter_home(self) -> None:
+    def enter_home(self, popups: bool = True) -> None:
+        if self.needs_onboarding():
+            self.go("onboard", root=True)
+            return
         self.go("home", root=True)
         if self._pending_share is not None:
             item, self._pending_share = self._pending_share, None
             Clock.schedule_once(lambda dt: self.import_shared(item), 0.2)
             return
         Clock.schedule_once(lambda dt: self.check_open_payments(), 0.3)
-        Clock.schedule_once(lambda dt: self.show_start_popups(), 1.0)
+        if popups:
+            Clock.schedule_once(lambda dt: self.show_start_popups(), 1.0)
+
+    # ------------------------------------------------- profile and tutorial
+    def needs_onboarding(self) -> bool:
+        """No profile yet, or the terms changed since the user accepted them."""
+        p = profile.load(self.db)
+        return p is None or not p.accepted_current_terms
+
+    def onboarding_finished(self) -> None:
+        """After the profile (or re-accepting new terms): the tutorial the first time, else Home."""
+        if self.db.get_setting(profile.TUTORIAL_KEY) != "1":
+            self.start_tutorial(first_run=True)
+        else:
+            self.enter_home()
+
+    def start_tutorial(self, first_run: bool = False) -> None:
+        scr = self.sm.get_screen("tutorial")
+        scr.first_run = first_run
+        self.go("tutorial", root=True)
+
+    def tutorial_finished(self, tour: bool) -> None:
+        self.db.set_setting(profile.TUTORIAL_KEY, "1")
+        self.enter_home(popups=False)
+        if tour and self.sm.current == "home":
+            Clock.schedule_once(lambda dt: self.show_home_tour(), 0.6)
+
+    def show_home_tour(self) -> None:
+        from .tutorial import CoachMarks, home_tour_steps
+
+        if self.sm.current != "home" or self.locked:
+            return
+        CoachMarks(home_tour_steps(self.sm.get_screen("home"))).open()
+
+    def sync_profile(self) -> None:
+        """Send the profile / usage counts to Supabase in the background (quietly retried later)."""
+        from .. import __version__
+
+        if self.remote is None or profile.load(self.db) is None:
+            return
+
+        def done(p, error):
+            Clock.schedule_once(lambda dt: self._profile_synced(error), 0)
+        profile.sync_in_background(self.db, self.remote, __version__, done)
+
+    def _profile_synced(self, error) -> None:
+        if error is not None:
+            log.info("profile not synced yet: %s", error)
+        scr = self.sm.current_screen
+        if scr is not None and hasattr(scr, "synced"):
+            scr.synced()
+
+    def delete_profile(self) -> None:
+        """Delete the profile from Supabase and the phone, then ask for a new one."""
+        import threading
+
+        toast("Deleting your profile…")
+
+        def work():
+            error = None
+            try:
+                profile.delete_remote(self.db, self.remote)
+            except profile.Offline:
+                error = "No internet connection. Connect and try again."
+            except Exception:
+                log.exception("deleting the profile failed")
+                error = "Couldn't delete your profile right now. Please try again."
+            Clock.schedule_once(lambda dt: self._profile_deleted(error), 0)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _profile_deleted(self, error) -> None:
+        if error:
+            toast(error, duration=4)
+            return
+        toast("Your profile was deleted")
+        self.go("onboard", root=True)
 
     def show_start_popups(self) -> None:
         """On opening: an update notice if one is due, else the daily ad (never both)."""
@@ -379,6 +466,11 @@ class EMergerPayApp(App):
 
     # ------------------------------------------------ receipts from any app
     def import_shared(self, item) -> None:
+        if self.needs_onboarding():
+            self._pending_share = item   # handled after the profile is made
+            if self.sm.current not in ("onboard", "terms_page", "privacy_page", "lock"):
+                self.enter_home()
+            return
         """A receipt shared from Google Pay, PhonePe, Paytm, the gallery..."""
         if self.locked:
             self._pending_share = item   # handled after unlock
@@ -538,22 +630,28 @@ class EMergerPayApp(App):
         self.sm.current_screen.on_pre_enter()      # redraw this page; keep the way back
 
     def export(self, fmt: str, span: str) -> None:
+        """This month ("month") or the last 12 months ("year")."""
+        from ..core import daterange as DR
+
         now = self.svc.now()
-        if span == "month":
-            start, end = month_bounds(month_key(now))
-            label = month_key(now)
-        else:
-            start, _ = month_bounds(shift_month(month_key(now), -11))
-            end = month_bounds(month_key(now))[1]
-            label = f"{month_key(start)}_to_{month_key(now)}"
+        first = month_bounds(shift_month(month_key(now), -11 if span != "month" else 0))[0].date()
+        rng = (first, DR.month_range(now.year, now.month)[1])
+        self.export_range(fmt, rng)
+
+    def export_range(self, fmt: str, rng) -> None:
+        """Save a CSV or PDF of the expenses from rng[0] to rng[1] (both days included), then share it."""
+        from ..core import daterange as DR
+
+        start, end = DR.bounds(rng)
         out_dir = self.platform.export_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
-        path = out_dir / f"emerger_{label}.{fmt}"
+        path = out_dir / f"emerger_{DR.file_label(rng)}.{fmt}"
         try:
             if fmt == "csv":
                 export_csv(self.db, start, end, path)
             else:
-                export_pdf(self.db, start, end, path)
+                p = profile.load(self.db)
+                export_pdf(self.db, start, end, path, who=f"{p.name} · Code {p.code}" if p else "")
         except Exception as e:
             log.exception("export failed")
             toast(f"Export failed: {e}")
@@ -588,7 +686,7 @@ class EMergerPayApp(App):
     def _wipe_local(self) -> None:
         import shutil
 
-        self.db.wipe_all()
+        self.db.wipe_all(keep=profile.KEEP_ON_WIPE)   # the profile is deleted separately (Settings → Profile)
         shutil.rmtree(self.receipts_dir, ignore_errors=True)
         self.lock.disable()
         self.flow = Flow()
@@ -609,6 +707,9 @@ class EMergerPayApp(App):
         import time
 
         away = time.time() - (self._paused_at or time.time())
+        if away > 60:
+            profile.count(self.db, "opens")
+            self.sync_profile()
         self.refresh_ads()
         if self.lock.enabled and away > LOCK_AFTER_SECONDS:
             self.show_lock()      # the daily ad comes after unlock (enter_home)

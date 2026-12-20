@@ -275,23 +275,14 @@ class RemindersPage(Page):
 class DataPage(Page):
     title = "Data"
 
-    def on_pre_enter(self, *a):
-        self.span = getattr(self, "span", "month")
-        super().on_pre_enter(*a)
-
     def refresh(self):
         a = app()
         b = self.body
         b.clear_widgets()
         b.add_widget(K.section_head("Export"))
-        rng = K.SettingRow("calendar", "Date range", chevron=False,
-                           value="This month" if self.span == "month" else "Last 12 months")
-        rng.bind(on_release=lambda *_: self._flip())
-        csv = K.SettingRow("file", "Export as CSV", "Opens in Excel or Google Sheets", chevron=False)
-        csv.bind(on_release=lambda *_: a.export("csv", self.span))
-        pdf = K.SettingRow("file", "Export as PDF", "A report to print or share", chevron=False)
-        pdf.bind(on_release=lambda *_: a.export("pdf", self.span))
-        b.add_widget(K.list_card([rng, csv, pdf]))
+        exp = K.SettingRow("export", "Export to CSV or PDF", "Pick a day, week, month, year or any dates")
+        exp.bind(on_release=lambda *_: a.go("export_page"))
+        b.add_widget(K.list_card([exp]))
         b.add_widget(K.section_head("Your data"))
         payees = K.SettingRow("users", "Payees", "Everyone you've paid")
         payees.bind(on_release=lambda *_: a.go("payees"))
@@ -302,11 +293,8 @@ class DataPage(Page):
             "Delete all data?", "All expenses, receipt screenshots, categories and settings will be erased.",
             a.delete_all_data, yes="Delete", danger=True))
         b.add_widget(delete)
-        b.add_widget(K.small("Everything is stored only on this phone. This can't be undone.", halign="center"))
-
-    def _flip(self):
-        self.span = "year" if self.span == "month" else "month"
-        self.refresh()
+        b.add_widget(K.small("Your expenses are stored only on this phone. This can't be undone. Your profile is "
+                             "kept: delete it in Settings › Profile.", halign="center"))
 
 
 # ==================================================================== about
@@ -326,15 +314,21 @@ class AboutPage(Page):
         priv.add_widget(hold)
         col = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(2))
         col.bind(minimum_height=col.setter("height"))
-        col.add_widget(K.label("[b]Your data stays on this phone[/b]", size=sp(14.5)))
-        col.add_widget(K.label("No account, no login. Receipts are read on the phone. The app only downloads ad "
-                               "pictures and update notices; nothing about you is sent.", size=sp(12.5),
-                               color=T.INK2))
+        col.add_widget(K.label("[b]Your expenses stay on this phone[/b]", size=sp(14.5)))
+        col.add_widget(K.label("Receipts are read on the phone. We only receive your name, email and daily counts "
+                               "of app opens and expenses added: never amounts, payees or screenshots.",
+                               size=sp(12.5), color=T.INK2))
         priv.add_widget(col)
         col.bind(height=lambda *_: setattr(priv, "height", col.height + dp(28)))
         b.add_widget(priv)
         rows = []
-        pp = K.SettingRow("file", "Privacy policy", "")
+        tut = K.SettingRow("book", "App tutorial", "How to add expenses, step by step")
+        tut.bind(on_release=lambda *_: a.start_tutorial())
+        rows.append(tut)
+        tc = K.SettingRow("file", "Terms & Conditions", "")
+        tc.bind(on_release=lambda *_: a.go("terms_page"))
+        rows.append(tc)
+        pp = K.SettingRow("shield", "Privacy policy", "")
         pp.bind(on_release=lambda *_: a.go("privacy_page"))
         rows.append(pp)
         if a.remote is not None:
@@ -349,27 +343,6 @@ class AboutPage(Page):
         b.add_widget(K.list_card(rows))
         b.add_widget(K.spacer(dp(10)))
         b.add_widget(K.label(f"EMerger · Version {__version__}", size=sp(12.5), color=T.INK3, halign="center"))
-
-
-class PrivacyPage(Page):
-    title = "Privacy policy"
-
-    def refresh(self):
-        b = self.body
-        b.clear_widgets()
-        c = K.card(spacing=dp(12))
-        for head, text in (
-                ("What is stored", "The expenses you add and the receipt screenshots you share, only in EMerger's "
-                                   "private storage on this phone. There is no account."),
-                ("Receipts", "Screenshots are read on the phone with Google ML Kit, offline. Google may receive "
-                             "anonymous usage statistics, never your screenshots or their text."),
-                ("Ads and updates", "EMerger downloads ad pictures and the latest version number. Nothing about "
-                                    "you or your expenses is sent. Tapping an ad opens the website."),
-                ("Your control", "Export your data at any time, delete any expense, or delete everything in "
-                                 "Settings → Data. Uninstalling removes all of it.")):
-            c.add_widget(K.label(f"[b]{head}[/b]", size=sp(14)))
-            c.add_widget(K.label(text, size=sp(13.5), color=T.INK2))
-        b.add_widget(c)
 
 
 class ErrorLogPage(Page):
@@ -401,5 +374,5 @@ class ErrorLogPage(Page):
 PAGES = {
     "security_page": SecurityPage, "set_pin_page": SetPinPage, "prefs_page": PreferencesPage,
     "budget_page": MonthlyBudgetPage, "language_page": LanguagePage, "reminders_page": RemindersPage,
-    "data_page": DataPage, "about_page": AboutPage, "privacy_page": PrivacyPage, "errors_page": ErrorLogPage,
+    "data_page": DataPage, "about_page": AboutPage, "errors_page": ErrorLogPage,
 }

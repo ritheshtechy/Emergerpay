@@ -44,7 +44,11 @@ SAMPLE = [  # (days ago, amount, payee, UPI ID, category, app, note)
 
 
 def seed():
+    from emergerpay.core import profile
+
     svc, db = app.svc, app.db
+    profile.create(db, "Priya Kumar", "priya@example.com", accepted=True)
+    db.set_setting(profile.TUTORIAL_KEY, "1")
     now = svc.now()
     for i, (days, amount, name, vpa, cat, upi_app, note) in enumerate(SAMPLE):
         c = db.find_category(cat)

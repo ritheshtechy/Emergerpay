@@ -25,3 +25,8 @@ DEV_HTTP_HOSTS = {"localhost", "127.0.0.1", "10.0.2.2"}
 
 SUPABASE_URL = "https://qsimrljbigsnpmmmyyiu.supabase.co"
 SUPABASE_KEY = "sb_publishable_oouubaWUGON5BTlWL0H3WQ_D7uVcndR"  # public, read-only key (see above)
+
+# Shown in the Terms & Conditions and Privacy Policy (app and website) as the contact
+# for questions, data requests and complaints (grievances). Change both before a release.
+CONTACT_NAME = "EMerger Support"
+CONTACT_EMAIL = "emergerapps@gmail.com"

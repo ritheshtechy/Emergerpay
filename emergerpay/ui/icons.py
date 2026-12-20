@@ -22,7 +22,8 @@ NAMES = {
     "file": "file-text", "trash": "trash-2", "pencil": "pencil", "image": "image", "calendar": "calendar",
     "clock": "clock", "alert": "circle-alert", "refresh": "refresh-cw", "brief": "briefcase",
     "wallet": "wallet", "receipt": "receipt", "rupee": "indian-rupee", "sparkles": "sparkles",
-    "phone": "smartphone",
+    "phone": "smartphone", "user": "user-round", "mail": "mail", "book": "book-open", "help": "circle-help",
+    "hand": "pointer", "party": "party-popper", "copy": "copy", "send": "send",
     # categories
     "food": "utensils", "transport": "bus", "cart": "shopping-cart", "fuel": "fuel", "bolt": "zap",
     "bag": "shopping-bag", "film": "clapperboard", "heart": "heart", "dots": "ellipsis",

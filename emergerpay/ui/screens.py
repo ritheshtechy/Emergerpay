@@ -12,7 +12,6 @@ from kivy.properties import StringProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
 from kivy.uix.screenmanager import Screen
-from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 from kivy.utils import escape_markup as esc
@@ -22,6 +21,7 @@ from ..core.models import PaymentStatus
 from ..core.upi import format_inr, parse_amount
 from ..core.upi_apps import app_name
 from . import theme as T
+from .kit import PageScroll
 from .i18n import _
 from .widgets import (
     AppButton, Card, ListBox, PaymentRow,
@@ -231,7 +231,7 @@ class BaseScreen(Screen):
         bottom = dp(104) if self.nav else dp(20)
         self.body = ListBox(padding=[dp(16), dp(8), dp(16), bottom], spacing=dp(12))
         if self.scroll:
-            self.scroller = ScrollView(do_scroll_x=False, bar_width=dp(2), effect_cls="ScrollEffect")
+            self.scroller = PageScroll(do_scroll_x=False, bar_width=dp(2), effect_cls="ScrollEffect")
             self.scroller.add_widget(self.body)
             self.root_box.add_widget(self.scroller)
         else:

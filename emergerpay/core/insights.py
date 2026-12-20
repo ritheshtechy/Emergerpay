@@ -135,6 +135,12 @@ def monthly_summary(db: Storage, month: str, top_n: int = 5) -> MonthlySummary:
                           by_category, top, budgets, prev_total)
 
 
+def all_time_total(db: Storage) -> tuple[Decimal, int]:
+    """Everything spent since the app was installed (paid expenses; refunds left out) and how many."""
+    payments = db.list_payments(statuses=PAID)
+    return sum((p.amount for p in payments), Decimal("0")), len(payments)
+
+
 def budget_alerts(db: Storage, month: str, category_id: int | None) -> list[str]:
     """FR-22: messages for budgets crossing 80% / 100% (call after categorizing)."""
     if category_id is None:

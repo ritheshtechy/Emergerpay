@@ -1,7 +1,9 @@
 """Read-only access to the EMerger Supabase project (latest version + ads).
 
-The app only ever READS two small tables through Supabase's REST API, with the
-project's public key. Nothing about the user or their expenses is sent.
+The app READS two small tables (app_release, ads) with the project's public key, and
+calls four profile functions (supabase/profiles.sql) that store only the user's name,
+email, 5-digit code and daily counts of app opens and expenses added. No amounts,
+payees, UPI IDs, notes or screenshots are ever sent.
 """
 from __future__ import annotations
 
@@ -80,6 +82,27 @@ def https_get(url: str, headers: dict | None = None, limit: int = MAX_BYTES) -> 
     if len(body) > limit:
         raise ValueError("response too big")
     return body
+
+
+def https_post_json(url: str, payload, headers: dict | None = None, limit: int = MAX_BYTES):
+    """POST JSON to an https URL (certificate checks, no redirects off https, size cap); returns the JSON reply."""
+    import urllib.request
+
+    from .sync import _ssl_context
+
+    if urlparse(url).scheme != "https":
+        raise ValueError("only https is allowed")
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "User-Agent": "EMerger-app", "Content-Type": "application/json", "Accept": "application/json",
+        **(headers or {})})
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:  # nosec B310 - https only
+        if urlparse(r.geturl()).scheme != "https":
+            raise ValueError("redirected away from https")
+        reply = r.read(limit + 1)
+    if len(reply) > limit:
+        raise ValueError("response too big")
+    return json.loads(reply.decode("utf-8")) if reply.strip() else None
 
 
 def fetch_rows(remote: Remote, table: str, select: str, get=https_get) -> list[dict]:

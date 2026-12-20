@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from .categories import category_for_mcc
 from .models import Category, Expense, Payee, Payment, PaymentStatus
+from .profile import count as usage_count
 from .status import NextStep, Resolution, UserAnswer, resolve_upi_result, resolve_user_answer
 from .storage import Storage
 from .upi import (
@@ -271,6 +272,7 @@ class PaymentService:
             p.upi_txn_id = upi_ref
             p.resolved_at = self.now() if paid else None
             p = self.db.update_payment(p)
+            usage_count(self.db, "entries", self.now())
         if category_id is not None or note or tags:
             self.categorize(p.id, category_id, note=note, tags=tags)  # type: ignore[arg-type]
         if receipt_image and receipts_dir:
@@ -292,6 +294,7 @@ class PaymentService:
         ))
         p.resolved_at = self.now()
         p = self.db.update_payment(p)
+        usage_count(self.db, "entries", self.now())
         reason = " ".join((reason or "").split())[:50]
         if category_id is not None or reason:
             self.categorize(p.id, category_id, note=reason)  # type: ignore[arg-type]

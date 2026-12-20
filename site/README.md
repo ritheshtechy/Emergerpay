@@ -21,7 +21,7 @@ Framework Preset: **Other** → Deploy.
 | What | Where | Now |
 |---|---|---|
 | Website address | index.html, robots.txt, sitemap.xml | `https://emergerapp.vercel.app` |
-| Contact email | index.html (Privacy → Contact) | `YOUR-EMAIL@example.com` |
+| Contact email | emergerpay/config.py (CONTACT_EMAIL), index.html; then run tools/make_legal_pages.py | `emergerapps@gmail.com` |
 | Supabase project + public key | config.js | set (qsimrljbigsnpmmmyyiu) |
 
 The APK itself is downloaded from GitHub Releases
