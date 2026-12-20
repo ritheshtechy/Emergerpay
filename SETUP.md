@@ -18,6 +18,7 @@ The app never sends anything about the user or their expenses.
 1. Sign up at **supabase.com** (Continue with GitHub) → **New project**. Pick a name (e.g. `emerger`), a strong database password (save it), region **Mumbai** (closest to India).
 2. Left menu → **SQL Editor** → **New query** → paste everything from [`supabase/setup.sql`](supabase/setup.sql) → **Run**.
    It creates the tables, makes them read-only for the public, and makes a picture folder called `ads`.
+   Then run `supabase/profiles.sql` the same way (version 0.0.3 and later): it stores user profiles (name, email, 5-digit code) and daily usage counts. Only you can see them: Table Editor → `app_users`, `app_usage`, or the `app_users_summary` view.
 3. Left menu → **Storage** → bucket **ads** → **Upload file** → upload `website/emerger/banner.png` and `website/emerger/popup.png` from this repository.
    Click each file → **Get URL** → copy it.
 4. Left menu → **Table Editor** → **ads** → for the `banner` and `popup` rows, paste the copied link into **image_url** (replacing `YOUR-PROJECT…`). Set **link** to where a tap should go.

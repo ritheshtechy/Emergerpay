@@ -86,6 +86,8 @@ def _clickable(w):
     while w is not None:
         if hasattr(w, "dispatch") and hasattr(w, "events") and "on_release" in w.events():
             return w
+        if w.parent is w:            # the Window is its own parent: stop there
+            return None
         w = w.parent
     return None
 
@@ -353,6 +355,157 @@ def ad_popup():
 
     p = [m for m in modals() if isinstance(m, AdPopup)]
     return p[0] if p else None
+
+
+# ------------------------------------------------------------ first run
+def onboard():
+    return app.sm.get_screen("onboard")
+
+
+@step("first run: the profile screen comes first (no home, no ad)", 0.5)
+def _():
+    screen_is("onboard")
+    assert ad_popup() is None
+    expect_text("Welcome to EMerger")
+    expect_text("Create your profile")
+    expect_text("Never your payments")
+    shot("00a_profile")
+
+
+@step("Create checks the name, then the email, then the tick")
+def _():
+    tap("Create my profile")
+    expect_text("Enter your name")
+    type_into("Priya Kumar", "Priya Kumar")
+    tap("Create my profile")
+    expect_text("Enter your email address")
+    type_into("priya@gmail.com", "priya@")
+    tap("Create my profile")
+    expect_text("Enter a valid email address")
+    type_into("priya@gmail.com", "Priya@Gmail.com")
+    tap("Create my profile")
+    expect_text("Please tick the box")
+    from emergerpay.core import profile as P
+
+    assert P.load(app.db) is None, "profile made without the tick"
+
+
+@step("the Terms link opens the Terms & Conditions; back returns", 0.5)
+def _():
+    from kivy.uix.label import Label
+
+    link = next(w for w in onboard().walk() if isinstance(w, Label) and "[ref=terms]" in (w.text or ""))
+    link.dispatch("on_ref_press", "terms")
+
+
+@step("terms page shows the agreement and India law", 0.5)
+def _():
+    screen_is("terms_page")
+    expect_text("Agreement")
+    back()
+
+
+@step("privacy link opens the privacy policy", 0.5)
+def _():
+    screen_is("onboard")
+    from kivy.uix.label import Label
+
+    link = next(w for w in onboard().walk() if isinstance(w, Label) and "[ref=privacy]" in (w.text or ""))
+    link.dispatch("on_ref_press", "privacy")
+
+
+@step("privacy policy lists what is and isn't collected", 0.5)
+def _():
+    screen_is("privacy_page")
+    expect_text("What we never collect")
+    back()
+
+
+@step("tick + Create: profile with a 5-digit code", 0.6)
+def _():
+    from emergerpay.core import profile as P
+
+    screen_is("onboard")
+    assert onboard().name_in.text == "Priya Kumar", "typed name lost after visiting the terms"
+    onboard().check.dispatch("on_release")
+    tap("Create my profile")
+    p = P.load(app.db)
+    assert p and p.name == "Priya Kumar" and p.email == "priya@gmail.com" and P.valid_code(p.code)
+    expect_text("Your EMerger code")
+    expect_text(f"{p.code[:2]} {p.code[2:]}")
+    shot("00b_code")
+
+
+@step("back on the profile screen doesn't skip it (it leaves the app, like Home)")
+def _():
+    assert app.go_back() is False
+    screen_is("onboard")
+
+
+@step("Start the tutorial: 5 example screens with arrows", 0.7)
+def _():
+    from emergerpay.ui.kit import PointerArrow
+
+    tap("Start the tutorial")
+    screen_is("tutorial")
+    expect_text("Pay in any UPI app")
+    assert any(isinstance(w, PointerArrow) for w in app.sm.current_screen.walk())
+
+
+@step("tutorial: Next to slide 2", 0.6)
+def _():
+    tap("Next")
+    assert (app.sm.current_screen.carousel.index or 0) >= 0
+
+@step("tutorial: Next to slide 3", 0.6)
+def _():
+    tap("Next")
+    assert (app.sm.current_screen.carousel.index or 0) >= 1
+
+@step("tutorial: Next to slide 4", 0.6)
+def _():
+    tap("Next")
+    assert (app.sm.current_screen.carousel.index or 0) >= 2
+
+@step("tutorial: Next to slide 5", 0.6)
+def _():
+    tap("Next")
+    assert (app.sm.current_screen.carousel.index or 0) >= 3
+
+@step("tutorial screenshot")
+def _():
+    shot("00c_tutorial")
+
+
+@step("last slide: Show me around", 0.7)
+def _():
+    s = app.sm.current_screen
+    assert (s.carousel.index or 0) == 4, s.carousel.index
+    expect_text("That's it!")
+    tap("Show me around")
+
+
+@step("home tour: 5 buttons, each with an arrow", 1.2)
+def _():
+    screen_is("home")
+    tour = sheet("CoachMarks")
+    assert len(tour.steps) == 5
+    expect_text("Your dashboards")
+    shot("00d_tour")
+    for _i in range(4):
+        tour.next()
+    expect_text("Settings")
+    tap("Got it!")
+
+
+@step("tour closed; the tutorial isn't shown again", 0.5)
+def _():
+    from emergerpay.core import profile as P
+
+    assert not modals()
+    assert app.db.get_setting(P.TUTORIAL_KEY) == "1"
+    assert not app.needs_onboarding()
+    app.show_start_popups()      # the daily ad, as on the next opening
 
 
 @step("daily ad popup on first open, can't be closed for 10 seconds", 0.5)
@@ -1053,13 +1206,14 @@ def _():
 
 @step("about page", 0.5)
 def _():
-    expect_text("Your data stays on this phone")
+    expect_text("Your expenses stay on this phone")
     tap("Privacy policy")
 
 
 @step("privacy policy page", 0.5)
 def _():
-    expect_text("What is stored")
+    screen_is("privacy_page")
+    expect_text("What we never collect")
     back()
 
 
@@ -1312,6 +1466,92 @@ def _():
     assert payment_count() == 0
     assert not os.path.exists(app.receipts_dir)
     assert not app.lock.enabled
+    from emergerpay.core import profile as P
+
+    assert P.load(app.db) is not None, "Delete my data must keep the profile"
+
+
+# ------------------------------------------------------------ profile
+@step("Settings shows the profile; Profile page has the code", 0.6)
+def _():
+
+    app.go("settings", root=True)
+    expect_text("Priya Kumar")
+    tap("Priya Kumar")
+
+
+@step("profile page: edit name and email", 0.6)
+def _():
+    screen_is("profile_page")
+    expect_text("Your EMerger code")
+    tap("Change name or email")
+
+
+@step("save the new name", 0.5)
+def _():
+    from emergerpay.core import profile as P
+
+    s = app.sm.current_screen
+    s.name_in.text, s.mail_in.text = "Priya K", "pk@gmail.com"
+    tap("Save")
+    p = P.load(app.db)
+    assert (p.name, p.email, p.dirty) == ("Priya K", "pk@gmail.com", True)
+    expect_text("Priya K")
+
+
+@step("tutorial again from About", 0.6)
+def _():
+    app.go("about_page")
+    expect_text("App tutorial")
+    tap("App tutorial")
+
+
+@step("tutorial opens; Skip goes home without the tour", 0.6)
+def _():
+    screen_is("tutorial")
+    tap("Skip")
+
+
+@step("home after Skip", 0.6)
+def _():
+    screen_is("home")
+    assert not modals()
+
+
+@step("all-time total on the dashboard", 0.4)
+def _():
+    from emergerpay.core.insights import all_time_total
+    from emergerpay.ui.kit import money
+
+    total, _n = all_time_total(app.db)
+    expect_text("All time")
+    assert plain(app.sm.current_screen.all_time_label.text) == money(total, decimals=False)
+
+
+@step("delete my profile asks first", 0.6)
+def _():
+    app.go("settings", root=True)
+    app.go("profile_page")
+
+
+@step("confirm delete", 0.6)
+def _():
+    tap("Delete my profile")
+
+
+@step("profile deleted: back to the profile screen", 1.0)
+def _():
+    btn = find("Delete", cls="AppButton")
+    btn.dispatch("on_release")
+
+
+@step("new profile needed", 1.0)
+def _():
+    from emergerpay.core import profile as P
+
+    assert P.load(app.db) is None
+    screen_is("onboard")
+    expect_text("Create your profile")
 
 
 @step("banner on every page that was opened, none on lock and sub-pages")

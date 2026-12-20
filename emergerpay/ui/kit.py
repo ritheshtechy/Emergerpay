@@ -450,6 +450,85 @@ class HeroCard(BoxLayout):
         self._bg.pos, self._bg.size = self.pos, self.size
 
 
+class TickBox(ButtonBehavior, Widget):
+    """Square tick box (emerald when ticked)."""
+    active = BooleanProperty(False)
+
+    def __init__(self, **kw):
+        kw.setdefault("size_hint", (None, None))
+        kw.setdefault("size", (dp(24), dp(24)))
+        super().__init__(**kw)
+        self.mark = Icon(name="check", px=dp(17), tint=T.WHITE, size_hint=(None, None), size=self.size)
+        self.add_widget(self.mark)
+        self.bind(pos=self._draw, size=self._draw, active=self._draw)
+        self._draw()
+
+    def on_release(self):
+        self.active = not self.active
+
+    def _draw(self, *_):
+        self.canvas.before.clear()
+        with self.canvas.before:
+            Color(rgba=T.EMERALD if self.active else T.WHITE)
+            RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(6)])
+            Color(rgba=T.EMERALD if self.active else T.INK3)
+            Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(6)), width=1.3)
+        self.mark.center = self.center
+        self.mark.opacity = 1 if self.active else 0
+
+
+class PointerArrow(Widget):
+    """A thick gold arrow that gently bounces towards what it points at.
+
+    direction: where the arrow POINTS ("down", "up", "left", "right").
+    """
+
+    def __init__(self, direction: str = "down", length=dp(46), color=None, **kw):
+        horizontal = direction in ("left", "right")
+        kw.setdefault("size_hint", (None, None))
+        kw.setdefault("size", (length, dp(30)) if horizontal else (dp(30), length))
+        super().__init__(**kw)
+        self.direction, self.color = direction, color or T.GOLD
+        self.offset = 0.0
+        self.bind(pos=self._draw, size=self._draw)
+        self._draw()
+        from kivy.animation import Animation
+
+        self._anim = (Animation(offset=dp(7), duration=0.45, t="in_out_sine")
+                      + Animation(offset=0, duration=0.45, t="in_out_sine"))
+        self._anim.repeat = True
+        self._anim.bind(on_progress=lambda *_: self._draw())
+        self._anim.start(self)
+
+    def stop(self):
+        self._anim.cancel(self)
+
+    def _draw(self, *_):
+        from kivy.graphics import Triangle
+
+        x, y, w, h, o = self.x, self.y, self.width, self.height, self.offset
+        head = dp(13)
+        self.canvas.clear()
+        with self.canvas:
+            Color(rgba=self.color)
+            if self.direction == "down":
+                cx = x + w / 2
+                Line(points=[cx, y + h - o, cx, y + head - o + dp(2)], width=dp(2.6), cap="round")
+                Triangle(points=[cx - head, y + head - o, cx + head, y + head - o, cx, y - o])
+            elif self.direction == "up":
+                cx = x + w / 2
+                Line(points=[cx, y + o, cx, y + h - head + o - dp(2)], width=dp(2.6), cap="round")
+                Triangle(points=[cx - head, y + h - head + o, cx + head, y + h - head + o, cx, y + h + o])
+            elif self.direction == "left":
+                cy = y + h / 2
+                Line(points=[x + w - o, cy, x + head - o + dp(2), cy], width=dp(2.6), cap="round")
+                Triangle(points=[x + head - o, cy - head, x + head - o, cy + head, x - o, cy])
+            else:
+                cy = y + h / 2
+                Line(points=[x + o, cy, x + w - head + o - dp(2), cy], width=dp(2.6), cap="round")
+                Triangle(points=[x + w - head + o, cy - head, x + w - head + o, cy + head, x + w + o, cy])
+
+
 class PageScroll(ScrollView):
     """Up-and-down page scroller that lets sideways swipes through at once.
 
@@ -697,6 +776,7 @@ class BottomBar(FloatLayout):
     def __init__(self, active: str, on_tab: Callable[[str], None], on_add: Callable[[], None], **kw):
         super().__init__(size_hint=(1, None), height=self.BAR_H + dp(26), active=active, **kw)
         self.on_tab, self.on_add = on_tab, on_add
+        self.tabs: dict[str, TabButton] = {}
         self.bar = BoxLayout(size_hint=(1, None), height=self.BAR_H, pos_hint={"x": 0, "y": 0},
                              padding=[dp(6), dp(4), dp(6), dp(8)])
         with self.bar.canvas.before:
@@ -712,6 +792,7 @@ class BottomBar(FloatLayout):
                 continue
             t = TabButton(key=key, text=text, name=name, on=key == active)
             t.bind(on_release=lambda b: self.on_tab(b.key))
+            self.tabs[key] = t
             self.bar.add_widget(t)
         self.add_widget(self.bar)
         self.fab = Fab()

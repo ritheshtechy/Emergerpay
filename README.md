@@ -20,7 +20,7 @@ Pay in any UPI app, share the receipt to EMerger, and see where every rupee goes
 
 Then use **History** (search and filters), **Insights** (monthly total, category breakdown, top payees, budgets with 80% and 100% alerts), **Payees**, and CSV/PDF **export**.
 
-EMerger never moves money and never asks for a UPI PIN or bank details. It has **no account and no login**: everything stays on the phone, and EMerger itself makes no network connections. (Google's ML Kit text reader may send anonymous usage statistics.)
+EMerger never moves money and never asks for a UPI PIN or bank details. There is **no password or login**: on first start the user creates a profile with just a name and email, accepts the Terms & Privacy Policy, gets a 5-digit code and sees a step-by-step tutorial. Expenses, payment details and screenshots stay on the phone. Only the name, email, code and daily *counts* of app opens and expenses added go to Supabase (`supabase/profiles.sql`); never amounts, payees, UPI IDs or screenshots. (Google's ML Kit text reader may send anonymous usage statistics.)
 
 ### Why it doesn't pay QR codes itself
 Earlier versions handed payments from a scanned QR to the user's UPI app. Under UPI rules, apps that aren't licensed UPI apps are refused for most payments: person-to-person ("limit exceeded" in Google Pay, "declined for security reasons" in PhonePe) and small QR-only merchants ("payment through a link is not allowed for this merchant"). So EMerger tracks payments made in any UPI app instead. Paying from inside EMerger would need a licence as a UPI app (a TPAP, with a PSP bank partner).

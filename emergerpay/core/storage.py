@@ -516,10 +516,13 @@ class Storage:
         ]
 
     # ------------------------------------------------------------------ wipe
-    def wipe_all(self) -> None:
-        """DPDP: delete all personal data on request."""
+    def wipe_all(self, keep: tuple[str, ...] = ()) -> None:
+        """DPDP: delete all personal data on request (settings named in keep survive)."""
         with self.tx() as c:
-            for t in ("expense", "budget", "payment", "payee", "user", "settings"):
+            for t in ("expense", "budget", "payment", "payee", "user"):
                 c.execute(f"DELETE FROM {t}")  # nosec B608: fixed table names, no user input
+            marks = ",".join("?" * len(keep))
+            c.execute(f"DELETE FROM settings WHERE key NOT IN ({marks})" if keep  # nosec B608: placeholders
+                      else "DELETE FROM settings", tuple(keep))
             c.execute("DELETE FROM category WHERE is_default=0")
             c.execute("UPDATE category SET is_hidden=0")

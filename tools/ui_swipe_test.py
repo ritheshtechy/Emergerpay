@@ -72,14 +72,24 @@ def vswipe(*_):
         else: Clock.schedule_once(lambda *_: t.touch_up(), 1 / 60)
     Clock.schedule_once(step, 1 / 60)
 
+def arrows_on_edges(*_):
+    h = home()
+    d = h.deck
+    ok = abs(h.next_arrow.center_x - (d.x + d.width)) < 4 and abs(h.prev_arrow.center_x - d.x) < 4
+    results.append(("arrows sit on the card edges", ok, (h.prev_arrow.center_x, h.next_arrow.center_x), "", ""))
+
+
 def seed():
+    from emergerpay.core import profile
     svc, db = app.svc, app.db
+    profile.create(db, "Test User", "test@example.com", True)
+    db.set_setting(profile.TUTORIAL_KEY, "1")
     for i in range(12):
         svc.record_cash(str(50 + i), db.find_category("Food & Dining").id, reason=f"Item {i}")
     app.go("home", root=True)
 
 plan = [
-    (seed, 1.0), (expect("start on first", 0), 0.1),
+    (seed, 1.0), (expect("start on first", 0), 0.1), (arrows_on_edges, 0.1),
     (swipe(-90, 0), 0.8), (expect("short straight swipe -> 2nd", 1), 0.1),
     (swipe(-110, 28), 0.8), (expect("slanted swipe (drifts up) -> 3rd", 2), 0.1),
     (swipe(-110, 0), 0.8), (expect("swipe past last stays on 3rd", 2), 0.1),
