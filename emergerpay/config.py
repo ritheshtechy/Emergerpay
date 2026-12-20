@@ -29,4 +29,4 @@ SUPABASE_KEY = "sb_publishable_oouubaWUGON5BTlWL0H3WQ_D7uVcndR"  # public, read-
 # Shown in the Terms & Conditions and Privacy Policy (app and website) as the contact
 # for questions, data requests and complaints (grievances). Change both before a release.
 CONTACT_NAME = "EMerger Support"
-CONTACT_EMAIL = "YOUR-EMAIL@example.com"
+CONTACT_EMAIL = "emergerapps@gmail.com"

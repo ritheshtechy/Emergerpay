@@ -104,7 +104,8 @@ This link always downloads the newest release, so it never needs changing:
 2. **Add New → Project** → import **Emergerpay** → **Root Directory: `site`** → Framework Preset: **Other** → **Deploy**.
 3. You get an address like `https://emergerapp.vercel.app` (Project → Settings → Domains to change it or add your own domain).
 4. In `site/index.html`, `site/robots.txt` and `site/sitemap.xml`, replace `https://emergerapp.vercel.app`
-   with your real address, and replace `YOUR-EMAIL@example.com` with your contact email.
+   with your real address. The contact email is set in `emergerpay/config.py` (CONTACT_EMAIL) and
+   `site/index.html`; after changing it run `python tools/make_legal_pages.py`.
    Every push to GitHub redeploys the site automatically.
 5. For search: **Google Search Console** → add your address → submit `/sitemap.xml`.
 
