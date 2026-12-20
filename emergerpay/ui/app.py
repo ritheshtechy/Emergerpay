@@ -148,7 +148,13 @@ class EMergerPayApp(App):
         ExceptionManager.add_handler(type("Guard", (ExceptionHandler,), {
             "handle_exception": lambda self, inst: guard.handle_exception(inst)})())
         self.db = Storage(os.environ.get("EMP_DB_PATH") or data_dir / "emergerpay.db")
-        set_language(self.db.get_setting("language", "en") or "en")
+        from .i18n import AVAILABLE
+
+        lang = self.db.get_setting("language", "en") or "en"
+        if lang not in AVAILABLE:            # e.g. Tamil picked in 0.0.2: now "coming soon"
+            lang = "en"
+            self.db.set_setting("language", lang)
+        set_language(lang)
         self._apply_font()
         self.svc = PaymentService(self.db)
         from ..core.ads import AdStore

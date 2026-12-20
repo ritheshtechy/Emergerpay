@@ -1132,15 +1132,17 @@ def _():
     back()
 
 
-@step("language: Tamil then English", 0.6)
+@step("language", 0.6)
 def _():
     tap("Language")
 
 
-@step("language page", 0.4)
+@step("language page: Tamil is 'Coming soon' and can't be picked", 0.4)
 def _():
-    tap("தமிழ் (Tamil)")
-    assert app.db.get_setting("language") == "ta"
+    expect_text("Coming soon")
+    tap("தமிழ் (Tamil)", partial=True)
+    assert app.db.get_setting("language", "en") == "en"
+    assert any("coming soon" in t for t in toasts()), toasts()
     tap("English")
     assert app.db.get_setting("language") == "en"
     back()

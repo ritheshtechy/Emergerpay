@@ -203,3 +203,12 @@ def test_legal_texts_cover_the_promises():
         assert must in priv, must
     for must in ("laws of India", "Grievance Officer", "not a bank", "I accept", config.CONTACT_EMAIL):
         assert must in terms, must
+
+
+def test_tamil_is_coming_soon_and_falls_back_to_english():
+    from emergerpay.ui import i18n
+
+    assert "ta" in i18n.LANGUAGES and "ta" not in i18n.AVAILABLE
+    i18n.set_language("ta")
+    assert i18n.get_language() == "en"
+    assert i18n._("Home") == "Home"

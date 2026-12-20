@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 LANGUAGES = {"en": "English", "ta": "தமிழ்"}
+# Languages users can pick now. Tamil isn't fully translated yet: it shows as "Coming soon".
+# To turn it on later, add "ta" here.
+AVAILABLE = {"en"}
 
 _TA = {
     "Scan & Pay": "ஸ்கேன் செய்து செலுத்து",
@@ -47,7 +50,7 @@ _lang = "en"
 
 def set_language(code: str) -> None:
     global _lang
-    _lang = code if code in LANGUAGES else "en"
+    _lang = code if code in AVAILABLE else "en"
 
 
 def get_language() -> str:
