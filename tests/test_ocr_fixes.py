@@ -76,7 +76,50 @@ def test_rupee_read_as_two_unit():
     assert rupee_read_as_two("2") is None
     assert rupee_read_as_two("2.50") is None
     assert rupee_read_as_two("2,150") is None          # a comma right after the 2: leave it
-    assert rupee_read_as_two("2150", {D("2150")}) == (D("2150"), D("150"), False)
+    assert rupee_read_as_two("2150", {D("2150")}) == (D("2150"), D("150"), False, "2")
+    assert rupee_read_as_two("7150") == (D("150"), D("7150"), False, "7")   # ₹7,150 would have a comma
+    assert rupee_read_as_two("7 52") == (D("52"), D("752"), False, "7")
+
+
+# -------------------------------------------------- PhonePe dark: "₹" read as "7"
+PHONEPE_DARK = """Transaction Successful
+11:09 am on 20 Dec 2026
+Paid to
+GOPAL MALIGAI
+{a}
+Q265638257@ybl
+Payment Details
+PhonePe Transaction ID
+T2612201109176844443815
+Debited from
+XXXXXXXXXXX7471
+{b}
+UTR: 751245010412
+Share Receipt"""
+
+
+def test_rupee_read_as_seven_on_phonepe_dark():
+    """The real case: paid ₹52, both ₹ signs read as 7, app saved ₹752 without a word."""
+    r = parse_receipt(PHONEPE_DARK.format(a="752", b="752"), now=datetime(2026, 12, 20, 12, 0))
+    assert r.amount == D("52") and r.amount_unsure
+    assert r.candidates[0] == D("752")
+    assert any("read as a 7" in n for n in r.notes)
+
+
+def test_seven_checked_against_the_other_amount():
+    r = parse_receipt(PHONEPE_DARK.format(a="752", b="₹52"), now=datetime(2026, 12, 20, 12, 0))
+    assert r.amount == D("52") and not r.amount_unsure
+
+
+def test_real_amount_starting_with_7_kept_when_signs_are_read():
+    """₹ signs were read elsewhere, only the big amount lost it: keep 75, but ask (₹5 offered)."""
+    assert rupee_read_as_two("75", sign_seen=True) == (D("75"), D("5"), True, "7")
+    assert rupee_read_as_two("75", sign_seen=False) == (D("5"), D("75"), True, "7")
+
+
+def test_seven_with_rupee_sign_untouched():
+    r = parse_receipt(PHONEPE_DARK.format(a="₹752", b="₹752"), now=datetime(2026, 12, 20, 12, 0))
+    assert r.amount == D("752") and not r.amount_unsure
 
 
 # -------------------------------------------------------------- small-font time

@@ -275,23 +275,14 @@ class RemindersPage(Page):
 class DataPage(Page):
     title = "Data"
 
-    def on_pre_enter(self, *a):
-        self.span = getattr(self, "span", "month")
-        super().on_pre_enter(*a)
-
     def refresh(self):
         a = app()
         b = self.body
         b.clear_widgets()
         b.add_widget(K.section_head("Export"))
-        rng = K.SettingRow("calendar", "Date range", chevron=False,
-                           value="This month" if self.span == "month" else "Last 12 months")
-        rng.bind(on_release=lambda *_: self._flip())
-        csv = K.SettingRow("file", "Export as CSV", "Opens in Excel or Google Sheets", chevron=False)
-        csv.bind(on_release=lambda *_: a.export("csv", self.span))
-        pdf = K.SettingRow("file", "Export as PDF", "A report to print or share", chevron=False)
-        pdf.bind(on_release=lambda *_: a.export("pdf", self.span))
-        b.add_widget(K.list_card([rng, csv, pdf]))
+        exp = K.SettingRow("export", "Export to CSV or PDF", "Pick a day, week, month, year or any dates")
+        exp.bind(on_release=lambda *_: a.go("export_page"))
+        b.add_widget(K.list_card([exp]))
         b.add_widget(K.section_head("Your data"))
         payees = K.SettingRow("users", "Payees", "Everyone you've paid")
         payees.bind(on_release=lambda *_: a.go("payees"))
@@ -304,10 +295,6 @@ class DataPage(Page):
         b.add_widget(delete)
         b.add_widget(K.small("Your expenses are stored only on this phone. This can't be undone. Your profile is "
                              "kept: delete it in Settings › Profile.", halign="center"))
-
-    def _flip(self):
-        self.span = "year" if self.span == "month" else "month"
-        self.refresh()
 
 
 # ==================================================================== about

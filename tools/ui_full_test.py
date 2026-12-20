@@ -1171,15 +1171,60 @@ def _():
     tap("Data")
 
 
-@step("export CSV and PDF; last 12 months", 1.0)
+@step("Export opens the date picker (this month)", 0.6)
 def _():
-    tap("Export as CSV")
-    tap("Export as PDF")
-    tap("Date range")
-    expect_text("Last 12 months")
-    tap("Export as CSV")
+    tap("Export to CSV or PDF")
+
+
+@step("export: tap two days, a week label, a typed date, months, quick picks", 0.6)
+def _():
+    from datetime import date
+
+    from emergerpay.core import daterange as DR
+    from emergerpay.ui.export_page import DayCell, WeekTag
+
+    screen_is("export_page")
+    s = app.sm.current_screen
+    today = date.today()
+    assert s.rng == DR.quick("this_month", today)
+    cells = {w.day: w for w in s.walk() if isinstance(w, DayCell)}
+    y, m = s.view
+    cells[date(y, m, 3)].dispatch("on_release")
+    cells = {w.day: w for w in app.sm.current_screen.walk() if isinstance(w, DayCell)}
+    cells[date(y, m, 12)].dispatch("on_release")
+    assert s.rng == (date(y, m, 3), date(y, m, 12)), s.rng
+    expect_text("10 days")
+    tags = [w for w in s.walk() if isinstance(w, WeekTag)]
+    tags[1].dispatch("on_release")
+    week = DR.month_weeks(y, m)[1]
+    assert s.rng == (week[0], week[-1])
+    s.from_in.text = "1/1/2026"
+    s._typed(0)
+    assert s.rng[0] == date(2026, 1, 1)
+    s.from_in.text = "31/02/2026"                 # not a date: refused, old value back
+    s._typed(0)
+    assert s.rng[0] == date(2026, 1, 1) and s.from_in.text == "01/01/2026"
+    tap("Month")
+    tap("Nov")
+    tap("Dec")
+    assert s.rng == DR.months_range(s.view_year, 11, s.view_year, 12)
+    tap("Last month")
+    assert s.rng == DR.quick("last_month", today)
+    tap("This month")
+
+
+@step("export CSV and PDF for the picked dates", 1.0)
+def _():
+    tap("CSV")
+    tap("Export PDF")
     out = os.listdir(app.platform.export_dir())
     assert any(f.endswith(".csv") for f in out) and any(f.endswith(".pdf") for f in out), out
+    back()
+
+
+@step("Data page: payees", 0.6)
+def _():
+    screen_is("data_page")
     tap("Payees")
 
 

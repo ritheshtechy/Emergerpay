@@ -250,7 +250,8 @@ def _layout_amount_line(layout: str) -> tuple[Decimal | None, str]:
 # The text reader sometimes reads the big "₹" as the digit 2: "₹150" -> "2150",
 # "₹1" -> "21", or "2 150" with a gap. UPI apps always show the ₹ there, so a big
 # amount without any ₹-like sign that starts with 2 is checked against other clues.
-_SPACED_TWO = re.compile(r"^\s*2\s+([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:/-|[>✓✔.]|only)?\s*$")
+_SPACED_TWO = re.compile(r"^\s*[27]\s+([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:/-|[>✓✔.]|only)?\s*$")
+_RUPEE_LOOKALIKES = "27"     # OCR reads a big ₹ as "2" (light receipts) or "7" (PhonePe's dark receipt)
 
 
 def _grouping_ok(int_part: str) -> bool:
@@ -260,35 +261,40 @@ def _grouping_ok(int_part: str) -> bool:
     return bool(re.fullmatch(r"\d{1,2}(?:,\d{2})*,\d{3}", int_part) or re.fullmatch(r"\d{1,3}(?:,\d{3})+", int_part))
 
 
-def rupee_read_as_two(line: str, others: set[Decimal] | frozenset = frozenset()):
-    """For a big amount line with no ₹ sign: was a leading "2" really the ₹?
+def rupee_read_as_two(line: str, others: set[Decimal] | frozenset = frozenset(), sign_seen: bool = True):
+    """For a big amount line with no ₹ sign: was a leading "2" or "7" really the ₹?
 
-    Returns (best, other, unsure) or None when the line isn't such a case.
+    Returns (best, other, unsure, digit) or None when the line isn't such a case.
     others: amounts written elsewhere on the receipt with a ₹ sign.
+    sign_seen: a ₹ sign was read somewhere on the receipt. When none was (every ₹ became
+    a digit, as on PhonePe's dark receipt: ₹52 read as 752), a leading 7 is most likely the ₹.
     """
     m = _SPACED_TWO.match(line or "")
-    if m:                                   # "2 150": a separate "2" before the amount is the ₹
+    if m:                                   # "2 150" / "7 52": a separate digit before the amount is the ₹
         b = _to_amount(m.group(1))
-        return (b, _to_amount("2" + m.group(1)), False) if b else None
+        lead = line.strip()[0]
+        return (b, _to_amount(lead + m.group(1)), False, lead) if b else None
     m = _AMOUNT_LINE.match(line or "")
-    if not m or not re.match(r"^\s*2", line):
-        return None                         # has a ₹-like sign, or doesn't start with 2
+    if not m or not re.match(r"^\s*[27]", line):
+        return None                         # has a ₹-like sign, or doesn't start with 2 / 7
     tok = m.group(1)
-    rest = tok[1:]
+    lead, rest = tok[0], tok[1:]
     a = _to_amount(tok)
     b = _to_amount(rest) if rest[:1].isdigit() else None
     if a is None or b is None or b == 0:
         return None
     if b in others and a not in others:
-        return b, a, False
+        return b, a, False, lead
     if a in others and b not in others:
-        return a, b, False
+        return a, b, False, lead
     ok_a, ok_b = _grouping_ok(tok.split(".")[0]), _grouping_ok(rest.split(".")[0])
     if ok_b and not ok_a:                   # "2150": ₹2,150 would have a comma, so it's ₹150
-        return b, a, False
+        return b, a, False, lead
     if ok_a and not ok_b:
-        return a, b, False
-    return b, a, True                       # can't tell ("250"): the ₹-as-2 misread is the usual case
+        return a, b, False, lead
+    if lead == "2" or not sign_seen:        # can't tell: the ₹-as-2 misread is the usual case, and with
+        return b, a, True, lead             # no ₹ read anywhere a leading 7 is most likely the ₹ too
+    return a, b, True, lead                 # a 7 on a receipt whose ₹ signs were read: probably real
 
 
 def _rupee_amounts(lines: list[str]) -> set[Decimal]:
@@ -510,9 +516,11 @@ def parse_receipt(text: str, layout: str = "", now: datetime | None = None) -> R
         amount, line = _find_amount_line(lines)
         source = "text"
     alt, unsure = None, False
-    fix = rupee_read_as_two(line, _rupee_amounts([x for x in lines if x != line])) if line else None
+    lead = "2"
+    sign_seen = bool(re.search(r"₹|\bRs\.?|\bINR\b", text or "", re.I))
+    fix = rupee_read_as_two(line, _rupee_amounts([x for x in lines if x != line]), sign_seen) if line else None
     if fix:
-        amount, alt, unsure = fix
+        amount, alt, unsure, lead = fix
     when, time_read = parse_when_checked(joined)
     when, when_note = settle_when(when, time_read, now)
     data = ReceiptData(
@@ -528,7 +536,7 @@ def parse_receipt(text: str, layout: str = "", now: datetime | None = None) -> R
     if not lines:
         data.notes.append("No text could be read from this image. Is it a payment receipt?")
     if unsure:
-        data.notes.append(f"Check the amount: the ₹ sign may have been read as a 2 "
+        data.notes.append(f"Check the amount: the ₹ sign may have been read as a {lead} "
                           f"({format_inr(amount)} or {format_inr(alt)}). Tap the right one below if needed.")
     if when_note:
         data.notes.append(when_note)

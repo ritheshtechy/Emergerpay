@@ -29,6 +29,7 @@ from .i18n import set_language
 from .pages import PAGES
 from .onboarding import ONBOARD_SCREENS
 from .tutorial import TUTORIAL_SCREENS
+from .export_page import EXPORT_SCREENS
 from .screens import BudgetsScreen, CategoriesScreen, LockScreen, PayeesScreen, ResultScreen, StatusCheckScreen
 from .tabs import HistoryScreen, HomeScreen, InsightsScreen, SettingsScreen
 from .widgets import toast
@@ -177,7 +178,7 @@ class EMergerPayApp(App):
             "lock": LockScreen, "home": HomeScreen, "status_check": StatusCheckScreen,
             "result": ResultScreen, "history": HistoryScreen,
             "insights": InsightsScreen, "categories": CategoriesScreen, "budgets": BudgetsScreen,
-            "payees": PayeesScreen, "settings": SettingsScreen, **PAGES, **ONBOARD_SCREENS, **TUTORIAL_SCREENS,
+            "payees": PayeesScreen, "settings": SettingsScreen, **PAGES, **ONBOARD_SCREENS, **TUTORIAL_SCREENS, **EXPORT_SCREENS,
         }, transition=SlideTransition(duration=0.18))
         Window.bind(on_keyboard=self._on_key)
         return self.sm
@@ -629,22 +630,28 @@ class EMergerPayApp(App):
         self.sm.current_screen.on_pre_enter()      # redraw this page; keep the way back
 
     def export(self, fmt: str, span: str) -> None:
+        """This month ("month") or the last 12 months ("year")."""
+        from ..core import daterange as DR
+
         now = self.svc.now()
-        if span == "month":
-            start, end = month_bounds(month_key(now))
-            label = month_key(now)
-        else:
-            start, _ = month_bounds(shift_month(month_key(now), -11))
-            end = month_bounds(month_key(now))[1]
-            label = f"{month_key(start)}_to_{month_key(now)}"
+        first = month_bounds(shift_month(month_key(now), -11 if span != "month" else 0))[0].date()
+        rng = (first, DR.month_range(now.year, now.month)[1])
+        self.export_range(fmt, rng)
+
+    def export_range(self, fmt: str, rng) -> None:
+        """Save a CSV or PDF of the expenses from rng[0] to rng[1] (both days included), then share it."""
+        from ..core import daterange as DR
+
+        start, end = DR.bounds(rng)
         out_dir = self.platform.export_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
-        path = out_dir / f"emerger_{label}.{fmt}"
+        path = out_dir / f"emerger_{DR.file_label(rng)}.{fmt}"
         try:
             if fmt == "csv":
                 export_csv(self.db, start, end, path)
             else:
-                export_pdf(self.db, start, end, path)
+                p = profile.load(self.db)
+                export_pdf(self.db, start, end, path, who=f"{p.name} · Code {p.code}" if p else "")
         except Exception as e:
             log.exception("export failed")
             toast(f"Export failed: {e}")
