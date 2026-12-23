@@ -528,6 +528,7 @@ def _():
 
 
 BANNER_BEFORE = [0]
+STATE_N = {"opened": 0}
 
 
 def ad_counts() -> dict:
@@ -1043,10 +1044,22 @@ def _():
     tap("Juice Point")
 
 
-@step("details from history", 0.5)
+@step("details from history: the x at the top right closes it", 0.5)
 def _():
-    sheet("DetailSheet")
-    close_modals()
+    from emergerpay.ui.kit import IconButton
+
+    d = sheet("DetailSheet")
+    xs = [w for w in d.walk() if isinstance(w, IconButton) and w.name == "x"]
+    assert xs, "no close button"
+    x = xs[0]
+    wx, wy = x.to_window(*x.center)
+    assert wx > d.to_window(d.x, d.y)[0] + d.width * 0.75, "close button not on the right"
+    x.dispatch("on_release")
+
+
+@step("... closed")
+def _():
+    assert not [m for m in modals() if type(m).__name__ == "DetailSheet"]
 
 
 # -------------------------------------------------------------- insights
@@ -1091,8 +1104,48 @@ def _():
 def _():
     for t in ("Security", "Preferences", "Data", "About"):
         expect_text(t)
+    assert find("Notifications") is None          # desktop: the phone's setting is unknown, no row
     expect_text("Version 0.0.")
     shot("13_settings")
+    STATE_N["opened"] = 0
+    app.platform.notifications_enabled = lambda: False
+    app.platform.open_notification_settings = lambda: STATE_N.__setitem__("opened", STATE_N["opened"] + 1)
+    app.sm.get_screen("settings").refresh()
+
+
+@step("notifications off: the row says so, and opens the phone's switch")
+def _():
+    expect_text("Notifications")
+    expect_text("Off: tap to turn on")
+    tap("Notifications")
+    assert STATE_N["opened"] == 1
+    app.platform.notifications_enabled = lambda: True
+    app.on_resume()                              # back from the phone's settings
+
+
+@step("... back from settings: On")
+def _():
+    expect_text("On: reminders and new versions")
+    app.platform.notifications_enabled = lambda: None
+
+
+@step("leaving the app schedules the 'add your spends' reminders; opening cancels them")
+def _():
+    got = []
+    real = app.platform.schedule_alarms
+    app.platform.schedule_alarms = lambda alarms: got.append([a.id for a in alarms])
+    try:
+        app.on_pause()
+        assert {10, 11, 12, 13} <= set(got[-1]), got
+        app.on_resume()
+        assert not ({10, 11, 12, 13} & set(got[-1])), got
+        app.db.set_setting("reminder_enabled", "0")           # Settings › Reminders off: none
+        app.on_pause()
+        assert not ({10, 11, 12, 13} & set(got[-1])), got
+    finally:
+        app.db.set_setting("reminder_enabled", "1")
+        app.platform.schedule_alarms = real
+        app.on_resume()
     tap("Security")
 
 

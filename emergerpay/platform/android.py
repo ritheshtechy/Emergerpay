@@ -373,6 +373,34 @@ class AndroidPlatform(Platform):
         except Exception:
             log.exception("notification failed")
 
+    def notifications_enabled(self) -> bool | None:
+        try:
+            Context = self.autoclass("android.content.Context")
+            nm = self.activity.getSystemService(Context.NOTIFICATION_SERVICE)
+            from jnius import cast  # type: ignore
+
+            return bool(cast("android.app.NotificationManager", nm).areNotificationsEnabled())
+        except Exception:
+            log.exception("could not read the notification setting")
+            return None
+
+    def open_notification_settings(self) -> None:
+        try:
+            Settings = self.autoclass("android.provider.Settings")
+            intent = self.Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            intent.putExtra(Settings.EXTRA_APP_PACKAGE, self.activity.getPackageName())
+            intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+            self.activity.startActivity(intent)
+        except Exception:
+            log.exception("could not open the notification settings")
+            self.request_notifications()
+
+    def configure_update_check(self, url: str, key: str, title_template: str, body: str) -> None:
+        try:
+            self.Reminders.configureUpdateCheck(self.activity, url, key, title_template, body)
+        except Exception:
+            log.exception("could not set up the update check")
+
     def schedule_alarms(self, alarms) -> None:
         """Replace all scheduled reminders with ``alarms`` (core.reminders.Alarm)."""
         try:

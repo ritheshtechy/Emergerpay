@@ -90,6 +90,17 @@ class Platform:
     def vibrate(self) -> None:
         pass
 
+    # ------------------------------------------------ notifications
+    def notifications_enabled(self) -> bool | None:
+        """Can EMerger show notifications? None when unknown (desktop)."""
+        return None
+
+    def open_notification_settings(self) -> None:
+        """Open the phone's notification switch for EMerger."""
+
+    def configure_update_check(self, url: str, key: str, title_template: str, body: str) -> None:
+        """Android: look for a new version every 12 hours, even with the app closed."""
+
     # ------------------------------------------------ one-tap update
     can_install_updates = False       # Android only: download the APK and open the installer
 

@@ -103,25 +103,48 @@ def run_one(W: int, H: int) -> int:
             Clock.schedule_once(lambda *_: press(period, idx), 0.6)
         return go
 
-    def press(period, idx):
+    def bar_at(idx):
         cols = [w for w in home().carousel.slides[1].walk() if type(w).__name__ == "BarColumn"]
-        if idx >= len(cols):
-            results.append(("FAIL", f"tap {period} bar {idx}: only {len(cols)} bars"))
-            return
-        b = cols[idx]
-        x, y = b.to_window(b.center_x, b.center_y)
+        return cols[idx] if idx < len(cols) else None
+
+    def tap(x, y, then, delay=0.5):
         t = UnitTestTouch(x, y)
         t.touch_down()
         Clock.schedule_once(lambda *_: t.touch_up(), 0.08)
-        Clock.schedule_once(lambda *_: results.append(
-            ("OK" if home().bar == idx else "FAIL", f"one tap on {period} bar {idx + 1} shows its amount")), 0.5)
+        Clock.schedule_once(lambda *_: then(), delay)
+
+    def press(period, idx):
+        b = bar_at(idx)
+        if b is None:
+            results.append(("FAIL", f"tap {period} bar {idx}: no such bar"))
+            return
+        # 1. the empty space well above a short bar does nothing
+        top_of_bar = b.y + 23 + getattr(b, "_bar_h", 4)
+        above = top_of_bar + 40 < b.top - 2
+        if above:
+            x, y = b.to_window(b.center_x, b.top - 4)
+            tap(x, y, lambda: results.append(
+                ("OK" if home().bar is None else "FAIL", f"tap above {period} bar {idx + 1} does nothing")), 0.4)
+        # 2. a tap on the bar itself shows its amount, 3. tapping it again hides it
+        def on_bar():
+            b2 = bar_at(idx)
+            x, y = b2.to_window(b2.center_x, b2.y + 23 + max(getattr(b2, "_bar_h", 4), 8) / 2)
+            def shown():
+                results.append(("OK" if home().bar == idx else "FAIL",
+                                f"one tap on {period} bar {idx + 1} shows its amount"))
+                b3 = bar_at(idx)
+                x3, y3 = b3.to_window(b3.center_x, b3.y + 23 + max(getattr(b3, "_bar_h", 4), 8) / 2)
+                tap(x3, y3, lambda: results.append(
+                    ("OK" if home().bar is None else "FAIL", f"tap {period} bar {idx + 1} again hides it")))
+            tap(x, y, shown)
+        Clock.schedule_once(lambda *_: on_bar(), 0.5 if above else 0)
 
     plan = [(seed, 1.2)]
     for scrolled in (False, True):
         for frac in (0.85, 0.5, 0.15):
             plan.append((swipe(frac, scrolled), 1.8))
     for period, idx in (("day", 6), ("day", 2), ("week", 1), ("month", 5)):
-        plan.append((tap_bar(period, idx), 1.4))
+        plan.append((tap_bar(period, idx), 2.6))
     plan.append((lambda *_: app.stop(), 0.1))
 
     def run(dt):

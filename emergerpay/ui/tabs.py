@@ -229,7 +229,8 @@ class HomeScreen(BaseScreen):
         self._redraw_slide(1)
 
     def _pick_bar(self, i):
-        self.bar = i
+        """Tap a bar: show its amount. Tap the same bar again: hide it."""
+        self.bar = None if i == self.bar else i
         self._redraw_slide(1)
 
     def _redraw_slide(self, i):
@@ -691,6 +692,13 @@ class SettingsScreen(BaseScreen):
             r = K.SettingRow(icon_name, title, sub)
             r.bind(on_release=lambda _r, pg=page: a.go(pg))
             rows.append(r)
+        on = a.platform.notifications_enabled()
+        if on is not None:                 # Android: can EMerger show notifications?
+            n = K.SettingRow("bell", "Notifications",
+                             "On: reminders and new versions" if on else "Off: tap to turn on",
+                             value="On" if on else "Off", tile_colour=None if on else T.AMBER_INK)
+            n.bind(on_release=lambda *_: a.platform.open_notification_settings())
+            rows.insert(2, n)
         b.add_widget(K.list_card(rows))
         b.add_widget(K.spacer(dp(18)))
         b.add_widget(K.label(f"EMerger · Version {__version__}", size=sp(12.5), color=T.INK3, halign="center"))

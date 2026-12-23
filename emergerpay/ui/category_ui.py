@@ -96,7 +96,18 @@ class MoreSheet(BottomSheet):
         new.bind(on_release=lambda *_: CategoryEditor(on_saved=lambda c: self._pick(c.id)).open())
         grid.add_widget(new)
         b.add_widget(grid)
-        b.add_widget(K.small("Want one of these on top? Settings › Preferences › Categories."))
+        from kivy.core.window import Window
+        from kivy.uix.modalview import ModalView
+
+        # Over a receipt or cash entry, leaving for Settings would hide it: just say where to go.
+        others = [w for w in Window.children if isinstance(w, ModalView) and w is not self]
+        if others:
+            b.add_widget(K.small("To edit, delete or reorder categories: Settings › Preferences › Categories."))
+        else:
+            manage = K.LinkLabel(text="[b]Edit, delete or reorder categories[/b]", markup=True, color=T.EMERALD,
+                                 font_size=sp(13), size_hint_y=None, height=dp(40))
+            manage.bind(on_release=lambda *_: (self.dismiss(), a.go("categories")))
+            b.add_widget(manage)
 
     def _pick(self, cid):
         self.dismiss()

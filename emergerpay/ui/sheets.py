@@ -277,7 +277,7 @@ class DetailSheet(Sheet):
         exp = a.db.get_expense(p.id)
         cat = a.db.get_category(p.category_id)
         icon_name, colour, _short = T.cat_style(cat)
-        b.add_widget(K.sheet_head(""))
+        b.add_widget(K.sheet_head("", on_close=self.dismiss))
         top = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(150), spacing=dp(2))
         hold = AnchorLayout(size_hint_y=None, height=dp(56))
         hold.add_widget(K.IconTile(name=icon_name, color=colour, box=dp(52), px=dp(26), radius=dp(18)))
