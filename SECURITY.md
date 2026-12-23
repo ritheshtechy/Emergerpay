@@ -103,7 +103,7 @@ The backend in `emergerpay/server/` (OTP login and cloud backup) **isn't used by
 
 Fixed:
 - **Sign-up flooding** (`supabase/profiles.sql`): `register_user` allows 30 sign-ups an hour
-  per sender (a hash of the internet address, kept one day in `signup_log`) and 3,000 a day in
+  per sender (a hash of the internet address, kept one day in `signup_log`) and 10,000 a day in
   total. One sender can no longer block sign-ups for everyone or use up the 90,000 codes.
   `select public.purge_unused_profiles();` (owner only) deletes profiles that never sent a count.
 - **Fake ad numbers:** daily counts are capped at what a person can reach (banner 500 views /

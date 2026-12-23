@@ -133,7 +133,7 @@ begin
   -- tries again later, so a real person never sees these.
   --  * per sender (internet address, as Supabase's gateway reports it): 30 an hour. Generous,
   --    because many phones on one mobile network or Wi-Fi share an address.
-  --  * everyone together: 3000 a day, so even many senders can't use up the 90,000 codes.
+  --  * everyone together: 10,000 a day, so even many senders need 9+ days to use up the 90,000 codes.
   ip := coalesce(
           nullif(btrim(split_part(coalesce(
             current_setting('request.headers', true)::json->>'cf-connecting-ip',
@@ -144,7 +144,7 @@ begin
   if (select count(*) from public.signup_log where ip_hash = iph and at > now() - interval '1 hour') >= 30 then
     raise exception 'too many sign-ups from this network, try again later';
   end if;
-  if (select count(*) from public.signup_log) >= 3000 then
+  if (select count(*) from public.signup_log) >= 10000 then
     raise exception 'too many sign-ups today, try again later';
   end if;
   insert into public.signup_log (ip_hash) values (iph);
