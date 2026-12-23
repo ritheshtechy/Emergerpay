@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .. import config
 
-LAST_UPDATED = "20 December 2026"
+LAST_UPDATED = "23 December 2026"
 
 
 def _contact() -> str:
@@ -20,8 +20,8 @@ def privacy() -> list[tuple[str, list[str]]]:
     return [
         ("Summary", [
             "EMerger is an expense tracker for Android. Your expenses, payment details and receipt screenshots "
-            "stay on your phone. We collect only your name, your email address and two simple usage counts: how "
-            "many times you open the app each day and how many expenses you add each day.",
+            "stay on your phone. We collect only your name, your email address and simple daily counts: how many "
+            "times you open the app, how many expenses you add, and how many times you see or tap an ad.",
             "We never collect your payment amounts, who you paid, UPI IDs, bank details, your UPI PIN or your "
             "receipt screenshots.",
         ]),
@@ -36,8 +36,9 @@ def privacy() -> list[tuple[str, list[str]]]:
             "• A 5-digit user code that the app creates for you.",
             "• The date you accepted these terms and this policy, and which version you accepted.",
             "• The app version you use.",
-            "• For each day: how many times you opened the app, and how many expense entries you added. These "
-            "are counts only.",
+            "• For each day: how many times you opened the app, how many expense entries you added, and how "
+            "many times the banner ad and the popup ad were shown to you and tapped by you. These are counts "
+            "only.",
         ]),
         ("What we never collect", [
             "• Payment amounts, totals or balances.",
@@ -59,8 +60,10 @@ def privacy() -> list[tuple[str, list[str]]]:
             "• Name and email: to tell you about new versions and important app updates, and to answer you if "
             "you contact us.",
             "• App opens and entry counts: to understand how much the app is used, so we can improve it.",
+            "• Ad counts: to know how many people see and tap the ads, which keep EMerger free. We report "
+            "only totals to the advertiser, never your name, email or code.",
             "• User code: to identify your profile without a login or password.",
-            "We do not sell or rent your data, we do not use it for advertising, and we do not send marketing "
+            "We do not sell or rent your data, we do not use it to choose which ads you see, and we do not send marketing "
             "emails about other products.",
         ]),
         ("Consent", [
@@ -78,7 +81,8 @@ def privacy() -> list[tuple[str, list[str]]]:
         ]),
         ("Ads", [
             "EMerger shows ads for myjobhunter.in. To show them, the app downloads the current ad pictures. "
-            "Nothing about you or your expenses is sent to the advertiser. Tapping an ad opens the website in "
+            "The app counts how many times each ad is shown to you and how many times you tap it (see What we "
+            "collect). Nothing about you or your expenses is sent to the advertiser. Tapping an ad opens the website in "
             "your browser, where that website's own policy applies.",
         ]),
         ("How long we keep it", [

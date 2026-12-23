@@ -75,7 +75,7 @@ def _tick_from_text(label: Label, touch, box) -> bool:
 
 def _collect_note() -> K.Tip:
     return K.Tip("shield", "[b]Only what's needed.[/b] We collect your name, email, and how many times you open the "
-                           "app and add expenses each day. Never your payments, amounts, UPI IDs or screenshots: "
+                           "app, add expenses, and see or tap an ad each day. Never your payments, amounts, UPI IDs or screenshots: "
                            "those stay on your phone.")
 
 

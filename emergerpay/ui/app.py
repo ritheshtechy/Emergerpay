@@ -195,6 +195,7 @@ class EMergerPayApp(App):
         shared = self.platform.take_shared()
         if shared is not None:
             self._pending_share = shared
+            self._share_visit = True       # opened to save a receipt: no update notice now
         profile.count(self.db, "opens")
         if self.lock.enabled:
             self.show_lock()
@@ -392,6 +393,8 @@ class EMergerPayApp(App):
         release = self.updates.cached()
         if release is None or release.status(__version__) is None:
             return False
+        if not force and getattr(self, "_share_visit", False):
+            return False                   # opened from a UPI app's Share: never interrupt saving
         if not force and not prompt_due(release, __version__, self.db.get_setting("update_prompt")):
             return False
         if not self._popup_free(any_screen=force):
@@ -472,6 +475,7 @@ class EMergerPayApp(App):
 
     # ------------------------------------------------ receipts from any app
     def import_shared(self, item) -> None:
+        self._share_visit = True           # no update notice during this visit (see show_update_notice)
         if self.needs_onboarding():
             self._pending_share = item   # handled after the profile is made
             if self.sm.current not in ("onboard", "terms_page", "privacy_page", "lock"):
@@ -706,6 +710,7 @@ class EMergerPayApp(App):
         import time
 
         self._paused_at = time.time()
+        self._share_visit = False          # left the app: the next normal open may show the update notice
         self.schedule_reminders()
         return True
 
@@ -724,7 +729,7 @@ class EMergerPayApp(App):
             self.show_lock()      # the daily ad comes after unlock (enter_home)
         elif self.sm.current in ("home",):
             self.sm.get_screen("home").refresh()
-            Clock.schedule_once(lambda dt: self.show_start_popups(), 1.0)
+            Clock.schedule_once(lambda dt: self.show_start_popups(), 1.5)
         self.check_updates()
 
     def schedule_reminders(self) -> None:

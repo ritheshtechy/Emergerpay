@@ -45,7 +45,8 @@ class FakeSupabase:
             return True
         if fn == "report_usage":
             for row in payload["p_days"]:
-                assert set(row) == {"day", "opens", "entries"}      # counts only, nothing else
+                assert set(row) == {"day", *P.FIELDS}                # counts only, nothing else
+                assert all(isinstance(row[f], int) for f in P.FIELDS)
                 self.usage[(tok, row["day"])] = (row["opens"], row["entries"])
             return len(payload["p_days"])
         if fn == "delete_profile":
@@ -212,3 +213,25 @@ def test_tamil_is_coming_soon_and_falls_back_to_english():
     i18n.set_language("ta")
     assert i18n.get_language() == "en"
     assert i18n._("Home") == "Home"
+
+
+def test_ad_counts_per_day_and_sent(db):
+    server = FakeSupabase()
+    P.create(db, "Asha K", "asha@example.com", accepted=True)
+    for what in ("banner_views", "banner_views", "popup_views", "banner_clicks", "popup_clicks"):
+        P.count(db, what)
+    today = date.today().isoformat()
+    assert P.usage(db)[today] == [0, 0, 2, 1, 1, 1]
+    P.sync(db, REMOTE, "0.0.5", post=server)
+    sent = [c for c in server.calls if c[0] == "report_usage"][-1][1]["p_days"][-1]
+    assert sent == {"day": today, "opens": 0, "entries": 0, "banner_views": 2, "popup_views": 1,
+                    "banner_clicks": 1, "popup_clicks": 1}
+    with pytest.raises(ValueError):
+        P.count(db, "amount")                               # only the listed counts exist
+
+
+def test_counts_saved_by_0_0_4_still_read(db):
+    db.set_setting(P.USAGE_KEY, '{"2026-12-20": [3, 1]}')
+    assert P.usage(db)["2026-12-20"] == [3, 1, 0, 0, 0, 0]
+    P.count(db, "popup_clicks", date(2026, 12, 20))
+    assert P.usage(db)["2026-12-20"] == [3, 1, 0, 0, 0, 1]
