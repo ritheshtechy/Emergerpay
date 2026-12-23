@@ -25,7 +25,7 @@ NUDGE_ALARM_BASE = 10                     # Android notification ids 10..13 (1: 
 
 LINES = {
     "en": [
-        ("Chai, auto, snacks? 🫖", "Add today's spends in 5 seconds."),
+        ("Tea, auto, snacks? 🫖", "Add today's spends in 5 seconds."),
         ("Paid someone on UPI?", "Share the receipt to EMerger and it's saved."),
         ("Where did the money go? 🤔", "Note your spends now, know it later."),
         ("Small spends add up 💸", "Keep them in EMerger before you forget."),
