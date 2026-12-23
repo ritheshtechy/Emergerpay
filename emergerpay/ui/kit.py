@@ -217,6 +217,16 @@ class Icon(Label):
         self.glyph = icon(self.name)
 
 
+LOGO = str(__import__("pathlib").Path(__file__).resolve().parents[1] / "assets" / "logo.png")
+
+
+def logo_mark(size=dp(32)):
+    """The EMerger logo (rounded square), size x size."""
+    from kivy.uix.image import Image
+
+    return Image(source=LOGO, size_hint=(None, None), size=(size, size), fit_mode="contain")
+
+
 class Box(BoxLayout):
     """A rounded, filled, optionally outlined box."""
     bg = ColorProperty(T.WHITE)

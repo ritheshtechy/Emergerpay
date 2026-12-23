@@ -164,15 +164,9 @@ class AppBar(BoxLayout):
             b.bind(on_release=lambda *_: app().go_back())
             self.add_widget(_middle(b))
         if logo:
-            mark = Label(text="E", bold=True, color=T.WHITE, font_size=dp(17), size_hint=(None, None),
-                         size=(dp(32), dp(32)))
-            with mark.canvas.before:
-                from kivy.graphics import Color, RoundedRectangle
+            from .kit import logo_mark
 
-                Color(rgba=T.EMERALD)
-                rr = RoundedRectangle(radius=[dp(10)], pos=mark.pos, size=mark.size)
-            mark.bind(pos=lambda w, v: setattr(rr, "pos", v), size=lambda w, v: setattr(rr, "size", v))
-            self.add_widget(_middle(mark))
+            self.add_widget(_middle(logo_mark(dp(34))))
         self.lbl = Label(text=self.title, bold=True, color=T.INK, halign="left", valign="middle",
                          font_size=sp(18) if logo else (sp(20) if back else T.FONT_TITLE), shorten=True)
         self.lbl.bind(size=lambda w, v: setattr(w, "text_size", v))
@@ -281,14 +275,9 @@ class LockScreen(BaseScreen):
         b.clear_widgets()
         self.pin = ""
         b.add_widget(Widget())
-        mark = Label(text="E", bold=True, color=T.WHITE, font_size=dp(30), size_hint=(None, None),
-                     size=(dp(64), dp(64)))
-        with mark.canvas.before:
-            from kivy.graphics import Color, RoundedRectangle
+        from .kit import logo_mark
 
-            Color(rgba=T.EMERALD)
-            rr = RoundedRectangle(radius=[dp(20)], pos=mark.pos, size=mark.size)
-        mark.bind(pos=lambda w, v: setattr(rr, "pos", v), size=lambda w, v: setattr(rr, "size", v))
+        mark = logo_mark(dp(72))
         b.add_widget(_middle_row(mark))
         a = app()
         fingerprint = a.lock.biometric

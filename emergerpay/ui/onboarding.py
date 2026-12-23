@@ -22,12 +22,7 @@ EMERALD_HEX = "0e5a4d"
 
 
 def _logo_tile(box=dp(56)) -> Widget:
-    tile = K.Box(bg=T.WHITE, radius=dp(16), size_hint=(None, None), size=(box, box))
-    a = AnchorLayout()
-    a.add_widget(Label(text="[b]E[/b]", markup=True, font_size=box * 0.5, color=T.EMERALD))
-    tile.add_widget(a)
-    return tile
-
+    return K.logo_mark(box)
 
 def _hero(title: str, text: str) -> K.HeroCard:
     card = K.HeroCard(size_hint_y=None, spacing=dp(10), padding=[dp(20), dp(20)])
