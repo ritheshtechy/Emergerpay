@@ -417,7 +417,6 @@ class HistoryScreen(BaseScreen):
         self.f_type, self.f_cat, self.f_uncat = type_, cat, uncat
 
     def render_list(self):
-        a = app()
         b = self.body
         b.clear_widgets()
         items = self.payments()
@@ -435,10 +434,40 @@ class HistoryScreen(BaseScreen):
                                            "Your payments will appear here, grouped by day."))
             return
         b.add_widget(self._summary(items))
+        # Rows are built a page at a time (whole days, about 40 rows): building all of a year's
+        # rows at once took seconds. More pages load as you scroll near the end.
+        self._items, self._next = items, 0
+        self._more = None
+        self._append_page()
+        if not getattr(self, "_scroll_bound", False):
+            self._scroll_bound = True
+            self.scroller.bind(scroll_y=lambda w, v: self._near_end(v))
+
+    PAGE = 40
+
+    def _near_end(self, scroll_y):
+        if scroll_y < 0.15 and getattr(self, "_items", None) and self._next < len(self._items):
+            if not getattr(self, "_loading", False):
+                self._loading = True
+                Clock.schedule_once(lambda dt: self._append_page(), 0)
+
+    def _append_page(self):
+        a = app()
+        b = self.body
+        self._loading = False
+        items, start = self._items, self._next
+        if start >= len(items):
+            return
+        if self._more is not None and self._more.parent is not None:
+            b.remove_widget(self._more)
+        end = min(len(items), start + self.PAGE)
         if self.sort in ("new", "old"):
+            day_of = lambda p: (p.initiated_at or datetime.min).date()   # noqa: E731
+            while end < len(items) and day_of(items[end]) == day_of(items[end - 1]):
+                end += 1                                    # finish the day
             days: OrderedDict = OrderedDict()
-            for p in items:
-                days.setdefault((p.initiated_at or datetime.min).date(), []).append(p)
+            for p in items[start:end]:
+                days.setdefault(day_of(p), []).append(p)
             today = a.svc.now().date()
             for day, ps in days.items():
                 if day == today:
@@ -451,9 +480,16 @@ class HistoryScreen(BaseScreen):
                 b.add_widget(K.overline(head, _rs(total)))
                 b.add_widget(K.list_card([payment_row(p, a.open_detail) for p in ps]))
         else:
-            b.add_widget(K.overline("Highest first" if self.sort == "high" else "Lowest first",
-                                    f"{len(items)} payments"))
-            b.add_widget(K.list_card([payment_row(p, a.open_detail, with_date=True) for p in items]))
+            if start == 0:
+                b.add_widget(K.overline("Highest first" if self.sort == "high" else "Lowest first",
+                                        f"{len(items)} payments"))
+            b.add_widget(K.list_card([payment_row(p, a.open_detail, with_date=True) for p in items[start:end]]))
+        self._next = end
+        if end < len(items):
+            self._more = K.LinkLabel(text=f"[b]Show more ({len(items) - end})[/b]", markup=True, color=T.EMERALD,
+                                     font_size=sp(13.5), size_hint_y=None, height=dp(44))
+            self._more.bind(on_release=lambda *_: self._append_page())
+            b.add_widget(self._more)
 
     def _summary(self, items):
         paid = [p for p in items if p.status in PAID]

@@ -88,6 +88,7 @@ def monthly_summary(db: Storage, month: str, top_n: int = 5) -> MonthlySummary:
     payments = db.list_payments(statuses=PAID, date_from=start, date_to=end)
     cats = {c.id: c for c in db.list_categories(include_hidden=True)}
 
+    business = db.business_payment_ids(p.id for p in payments if p.category_id is not None)
     total = Decimal("0")
     biz = Decimal("0")
     by_cat: dict[int | None, list] = defaultdict(lambda: [Decimal("0"), 0])
@@ -103,8 +104,7 @@ def monthly_summary(db: Storage, month: str, top_n: int = 5) -> MonthlySummary:
         bp[2], bp[3] = p.payee_name or p.payee_vpa, p.payee_vpa
         if p.category_id is None:
             uncategorized += 1
-        exp = db.get_expense(p.id) if p.category_id is not None else None  # type: ignore[arg-type]
-        if exp and exp.business_flag:
+        if p.id in business:
             biz += p.amount
 
     by_category = []

@@ -525,6 +525,18 @@ class Storage:
         rows = self._q("SELECT * FROM expense WHERE payment_id=?", (payment_id,))
         return self._expense(rows[0]) if rows else None
 
+    def business_payment_ids(self, ids) -> set[int]:
+        """Which of these payments are marked business (one query instead of one per payment)."""
+        ids = [int(i) for i in ids if i is not None]
+        out: set[int] = set()
+        for k in range(0, len(ids), 500):
+            chunk = ids[k:k + 500]
+            marks = ",".join("?" * len(chunk))
+            out.update(r["payment_id"] for r in self._q(
+                f"SELECT payment_id FROM expense WHERE is_draft=0 AND business_flag=1 AND payment_id IN ({marks})",
+                tuple(chunk)))                                       # nosec B608: placeholders only
+        return out
+
     def save_expense(self, e: Expense) -> Expense:
         e.categorized_at = e.categorized_at or datetime.now()
         tags = json.dumps(sorted({t.strip() for t in e.tags if t.strip()}))
