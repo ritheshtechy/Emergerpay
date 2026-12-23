@@ -17,6 +17,10 @@ from .base import MAX_SHARED_BYTES, MAX_SHARED_TEXT, Platform
 
 log = logging.getLogger("emergerpay.android")
 
+# The only messages ShareActivity sends (anything else is replaced: another app could start the
+# main screen with its own text, e.g. a fake "account blocked, call ..." warning).
+SHARE_ERRORS = ("This file is too large to be a receipt screenshot.", "Couldn't open the shared file.")
+
 DEVICE_AUTH_REQUEST = 4722
 PICK_IMAGE_REQUEST = 4723
 RESULT_OK = -1
@@ -93,7 +97,11 @@ class AndroidPlatform(Platform):
             if result_code != RESULT_OK or data is None or data.getData() is None:
                 _main(on_picked, None)
                 return
-            _main(on_picked, str(self._copy_uri(data.getData(), "picked_image.img")))
+            try:
+                _main(on_picked, str(self._copy_uri(data.getData(), "picked_image.img")))
+            except Exception:  # noqa: BLE001 - too big, refused link, unreadable: nothing picked
+                log.exception("could not read the picked image")
+                _main(on_picked, None)
 
         self._handlers[PICK_IMAGE_REQUEST] = handler
         self.activity.startActivityForResult(intent, PICK_IMAGE_REQUEST)
@@ -102,8 +110,11 @@ class AndroidPlatform(Platform):
     def _copy_uri(self, uri, name: str, max_bytes: int = MAX_SHARED_BYTES) -> Path:
         """Copy a content:// (or file://) stream into the app's folder so PIL/OCR can open it.
 
-        Files from other apps are untrusted: the copy stops at max_bytes.
+        Files from other apps are untrusted: the copy stops at max_bytes, and only content://
+        links from other apps are read (see _foreign_content).
         """
+        if not self._foreign_content(uri):
+            raise ValueError("Couldn't open the shared file.")
         stream = self.activity.getContentResolver().openInputStream(uri)
         out = self.data_dir() / name
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -126,13 +137,33 @@ class AndroidPlatform(Platform):
             stream.close()
         return out
 
+    def _foreign_content(self, uri) -> bool:
+        """A content:// link served by another app. Refuses file:// links and EMerger's own
+        providers, so another app can't make EMerger import its own private files."""
+        try:
+            if jstr(uri.getScheme()).lower() != "content":
+                return False
+            authority = jstr(uri.getAuthority())
+            if not authority:
+                return False
+            own = self.activity.getPackageName()
+            info = self.activity.getPackageManager().resolveContentProvider(authority, 0)
+            if info is not None and jstr(info.packageName) == jstr(own):
+                return False
+            return not authority.startswith(jstr(own) + ".")
+        except Exception:
+            log.exception("could not check the shared link")
+            return False
+
     def _shared_copy(self, path: str) -> str | None:
-        """Move the receiver's copy into our data folder (only a file inside our own cache)."""
+        """Move the receiver's copy into our data folder: only a file ShareActivity wrote, in
+        cache/shared/ (the main screen can be started by any app with made-up extras)."""
         import shutil
 
-        cache = Path(jstr(self.activity.getCacheDir().getAbsolutePath())).resolve()
+        shared = (Path(jstr(self.activity.getCacheDir().getAbsolutePath())) / "shared").resolve()
         src = Path(path).resolve()
-        if cache not in src.parents or not src.is_file() or src.stat().st_size > MAX_SHARED_BYTES:
+        if src.parent != shared or not src.name.startswith("receipt_") or not src.is_file() \
+                or src.stat().st_size > MAX_SHARED_BYTES:
             return None
         out = self.data_dir() / "shared_receipt.img"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -155,6 +186,8 @@ class AndroidPlatform(Platform):
         # cache and opened us in our own task.
         copied = jstr(intent.getStringExtra("org.emerger.SHARED_PATH"))
         relayed_error = jstr(intent.getStringExtra("org.emerger.SHARED_ERROR"))
+        if relayed_error and relayed_error not in SHARE_ERRORS:
+            relayed_error = "Couldn't open the shared file."     # only our own wording is ever shown
         if copied or relayed_error:
             self.activity.setIntent(self.Intent())
             image = self._shared_copy(copied) if copied else None

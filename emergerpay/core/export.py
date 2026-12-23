@@ -30,12 +30,28 @@ def _rows(db: Storage, date_from: datetime, date_to: datetime) -> list[tuple[Pay
     return out
 
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+
+
+def csv_safe(value) -> str:
+    """A cell Excel / Google Sheets will never run as a formula (CSV injection).
+
+    Names, notes and references come from receipts shared by other apps, so a cell starting with
+    = + - @ (or a tab / CR, or their full-width forms) gets a leading ' : spreadsheets then show
+    it as plain text and hide the '. Amounts are written separately and stay numbers.
+    """
+    text = "" if value is None else str(value)
+    stripped = text.lstrip(" ")
+    return "'" + text if stripped.startswith(_FORMULA_START) else text
+
+
 def export_csv(db: Storage, date_from: datetime, date_to: datetime, path: str | Path | None = None) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(CSV_HEADER)
+    amount_col = CSV_HEADER.index("Amount (INR)")          # always a plain number like 250.00
     for _, row in _rows(db, date_from, date_to):
-        w.writerow(row)
+        w.writerow([v if i == amount_col else csv_safe(v) for i, v in enumerate(row)])
     text = buf.getvalue()
     if path:
         Path(path).write_text(text, encoding="utf-8-sig")  # BOM so Excel reads ₹/Tamil correctly

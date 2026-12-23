@@ -234,3 +234,46 @@ def test_one_tap_update_opens_the_installer(plat):
         assert plat.install_apk("/cache/updates/EMerger-0.0.5.apk") == answer
     assert inst.lastPath == "/cache/updates/EMerger-0.0.5.apk"
     assert str(plat.cache_dir()).endswith("cache")
+
+
+def _share_stream(plat, link):
+    from jnius import cast
+
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("android.intent.extra.STREAM", cast("android.os.Parcelable", plat.J("android.net.Uri").parse(link)))
+    plat.activity.setIntent(shared)
+    return plat.take_shared()
+
+
+def test_shared_links_to_our_own_files_are_refused(plat):
+    """Security 0.0.6: another app can't make EMerger import its own private files."""
+    pm = plat.J("android.content.pm.PackageManager")
+    pm.providers.put("org.emerger.emergerpay.exports", "org.emerger.emergerpay")
+    pm.providers.put("com.example.otherprovider", "org.emerger.emergerpay")   # ours under any name
+    pm.providers.put("com.google.android.apps.photos.contentprovider", "com.google.android.apps.photos")
+    for link in ("file:///data/data/org.emerger.emergerpay/files/emergerpay.db",
+                 "content://org.emerger.emergerpay.exports/emergerpay.db",
+                 "content://com.example.otherprovider/x", "content:///nohost", "http://evil/x.png"):
+        item = _share_stream(plat, link)
+        assert item.image_path is None and item.error == "Couldn't open the shared file.", link
+    item = _share_stream(plat, "content://com.google.android.apps.photos.contentprovider/1/receipt.png")
+    assert item.image_path and not item.error          # a real share from another app still works
+
+
+def test_made_up_share_details_are_ignored(plat, tmp_path):
+    """Security 0.0.6: the launcher screen ignores paths and messages other apps make up."""
+    Intent = plat.J("android.content.Intent")
+    cache = Path(plat.activity.getCacheDir().getAbsolutePath())
+    (cache / "updates").mkdir(parents=True, exist_ok=True)
+    update = cache / "updates" / "EMerger-0.0.6.apk"
+    update.write_bytes(b"PK..")
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("org.emerger.SHARED_PATH", str(update))       # inside our cache, but not a share
+    plat.activity.setIntent(shared)
+    item = plat.take_shared()
+    assert item.image_path is None and update.exists()
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("org.emerger.SHARED_ERROR", "Your account is blocked. Call 98xxxxxx now.")
+    plat.activity.setIntent(shared)
+    assert plat.take_shared().error == "Couldn't open the shared file."

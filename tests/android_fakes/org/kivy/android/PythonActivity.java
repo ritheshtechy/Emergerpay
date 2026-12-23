@@ -6,6 +6,7 @@ public class PythonActivity extends Context {
   public android.view.Window window = new android.view.Window();
   public android.app.KeyguardManager keyguard = new android.app.KeyguardManager();
   public android.hardware.camera2.CameraManager cameras = new android.hardware.camera2.CameraManager();
+  public String getPackageName(){ return "org.emerger.emergerpay"; }
   public PackageManager getPackageManager(){ return new android.app.ApplicationPackageManager(); }
   public File getFilesDir(){ return new File(System.getProperty("java.io.tmpdir"), "emp_files"); }
   public File getCacheDir(){ return new File(System.getProperty("java.io.tmpdir"), "emp_cache"); }
