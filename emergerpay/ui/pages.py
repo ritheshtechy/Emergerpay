@@ -339,6 +339,11 @@ class DataPage(Page):
         a = app()
         b = self.body
         b.clear_widgets()
+        tip = K.Tip("phone", "[b]Uninstalling or changing phones?[/b] Export a copy first. Uninstalling deletes "
+                             "all your expenses from this phone, and you start again with a new profile.",
+                    tone="warn")
+        tip.bind(on_release=lambda *_: a.go("export_page"))
+        b.add_widget(tip)
         b.add_widget(K.section_head("Export"))
         exp = K.SettingRow("export", "Export to CSV or PDF", "Pick a day, week, month, year or any dates")
         exp.bind(on_release=lambda *_: a.go("export_page"))
