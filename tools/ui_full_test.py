@@ -527,11 +527,26 @@ def _():
     shot("00_ad_popup")
 
 
+BANNER_BEFORE = [0]
+
+
+def ad_counts() -> dict:
+    from datetime import date
+
+    from emergerpay.core import profile
+
+    row = profile.usage(app.db).get(date.today().isoformat(), [0] * len(profile.FIELDS))
+    return dict(zip(profile.FIELDS, row))
+
+
 @step("tapping the popup opens myjobhunter.in; after the countdown it closes", 0.5)
 def _():
     p = ad_popup()
+    before = ad_counts()
+    assert before["popup_views"] >= 1, before                 # the popup counted as seen
     p.image.dispatch("on_release")
     assert OPENED and OPENED[-1].startswith("https://myjobhunter.in"), OPENED
+    assert ad_counts()["popup_clicks"] == before["popup_clicks"] + 1
     p.left = 1
     p._tick(1)
     tap("Close")
@@ -544,9 +559,25 @@ def _():
     assert ad_popup() is None and app.show_daily_ad() is False
     b = [w for w in app.sm.current_screen.walk() if isinstance(w, AdBanner)]
     assert b and b[0].height > 20
+    before = ad_counts()
+    assert before["banner_views"] >= 1, before                # Home with the banner was on screen
     n = len(OPENED)
     b[0].image.dispatch("on_release")
     assert len(OPENED) == n + 1
+    assert ad_counts()["banner_clicks"] == before["banner_clicks"] + 1
+
+
+@step("banner view counted each time a page with it opens", 0.6)
+def _():
+    before = ad_counts()["banner_views"]
+    app.go("history", root=True)
+    BANNER_BEFORE[0] = before
+
+
+@step("... history counted; back to home", 0.6)
+def _():
+    assert ad_counts()["banner_views"] == BANNER_BEFORE[0] + 1, (ad_counts(), BANNER_BEFORE)
+    app.go("home", root=True)
 
 
 # ----------------------------------------------------------------- home
@@ -1567,6 +1598,7 @@ def _():
     app.remote = Remote("https://abcd.supabase.co", "sb_publishable_test")
     app.updates = UpdateChecker(os.path.join(DATA, "updates"), app.remote, rows=release_rows)
     app.db.set_setting("update_prompt", "")
+    app.on_pause()           # the receipts shared earlier were a share visit; this is a later, normal open
     assert app.check_updates(force=True) is True
 
 
@@ -1586,6 +1618,34 @@ def _():
     assert update_popup() is None and app.show_update_notice() is False
 
 
+@step("opened from a UPI app's Share: no update notice, even when due")
+def _():
+    app.db.set_setting("update_prompt", "")             # due again (as on a new day)
+    app._share_visit = True
+    assert app.show_update_notice() is False and update_popup() is None
+    app.show_start_popups()
+    assert update_popup() is None
+
+
+@step("after leaving the app, a normal open shows it with Update / Not now", 0.5)
+def _():
+    app.on_pause()
+    assert app._share_visit is False
+    assert app.show_update_notice() is True
+
+
+@step("Not now closes the notice", 0.5)
+def _():
+    assert update_popup() is not None
+    expect_text("Not now")
+    tap("Not now")
+
+
+@step("... closed")
+def _():
+    assert update_popup() is None
+
+
 @step("required update can't be closed")
 def _():
     RELEASE["min_version"] = "9.9.0"
@@ -1593,11 +1653,11 @@ def _():
     assert app.show_update_notice() is True
 
 
-@step("required: no Later; Back and Update don't close it")
+@step("required: no Not now; Back and Update don't close it")
 def _():
     p = update_popup()
     expect_text("Please update EMerger")
-    assert find("Later") is None
+    assert find("Not now") is None
     back()
     tap("Update")
     assert update_popup() is p
@@ -1645,13 +1705,13 @@ def _():
     pass
 
 
-@step("notice over About; Later closes it", 0.5)
+@step("notice over About; Not now closes it", 0.5)
 def _():
     assert update_popup() is not None
-    tap("Later")
+    tap("Not now")
 
 
-@step("Later closed it")
+@step("Not now closed it")
 def _():
     from emergerpay.core.updates import UpdateChecker
 

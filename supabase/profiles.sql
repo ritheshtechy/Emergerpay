@@ -1,9 +1,11 @@
--- EMerger 0.0.3: user profiles (name + email, no login) and daily usage counts.
+-- EMerger 0.0.3+: user profiles (name + email, no login) and daily usage counts.
+-- 0.0.5 adds ad counts: how many times each person saw / tapped the banner and the popup ad.
 -- Paste all of this into Supabase → SQL Editor → New query → Run. Safe to run again.
 --
 -- What it makes:
 --   app_users  one row per person: 5-digit code, name, email, which terms they accepted.
---   app_usage  per person per day: how many times the app was opened, how many expenses added.
+--   app_usage  per person per day: how many times the app was opened, how many expenses added,
+--              how many times the banner / popup ad was shown and tapped.
 --              Counts only: no amounts, payees, UPI IDs, notes or screenshots ever reach here.
 --
 -- Privacy and safety:
@@ -35,6 +37,11 @@ create table if not exists public.app_usage (
   entries int  not null default 0 check (entries between 0 and 10000),
   primary key (code, day)
 );
+-- 0.0.5: ad counts (older apps send none: they stay 0)
+alter table public.app_usage add column if not exists banner_views  int not null default 0 check (banner_views  between 0 and 10000);
+alter table public.app_usage add column if not exists popup_views   int not null default 0 check (popup_views   between 0 and 10000);
+alter table public.app_usage add column if not exists banner_clicks int not null default 0 check (banner_clicks between 0 and 10000);
+alter table public.app_usage add column if not exists popup_clicks  int not null default 0 check (popup_clicks  between 0 and 10000);
 
 alter table public.app_users enable row level security;
 alter table public.app_usage enable row level security;
@@ -45,10 +52,41 @@ create or replace view public.app_users_summary with (security_invoker = true) a
   select u.code, u.name, u.email, u.app_version, u.created_at,
          coalesce(sum(a.opens) filter (where a.day > current_date - 30), 0)   as opens_30_days,
          coalesce(sum(a.entries) filter (where a.day > current_date - 30), 0) as entries_30_days,
-         max(a.day) as last_seen
+         max(a.day) as last_seen,
+         coalesce(sum(a.banner_views)  filter (where a.day > current_date - 30), 0) as banner_views_30_days,
+         coalesce(sum(a.banner_clicks) filter (where a.day > current_date - 30), 0) as banner_clicks_30_days,
+         coalesce(sum(a.popup_views)   filter (where a.day > current_date - 30), 0) as popup_views_30_days,
+         coalesce(sum(a.popup_clicks)  filter (where a.day > current_date - 30), 0) as popup_clicks_30_days
   from public.app_users u left join public.app_usage a on a.code = u.code
   group by u.code;
 revoke all on public.app_users_summary from anon, authenticated;
+
+-- Ads per person, all time: who saw and who tapped the ads (newest activity first).
+create or replace view public.ad_stats_by_user with (security_invoker = true) as
+  select u.code, u.name, u.email,
+         coalesce(sum(a.banner_views), 0)  as banner_views,
+         coalesce(sum(a.banner_clicks), 0) as banner_clicks,
+         coalesce(sum(a.popup_views), 0)   as popup_views,
+         coalesce(sum(a.popup_clicks), 0)  as popup_clicks,
+         max(a.day) filter (where a.banner_clicks > 0 or a.popup_clicks > 0) as last_click_day
+  from public.app_users u left join public.app_usage a on a.code = u.code
+  group by u.code
+  order by last_click_day desc nulls last, coalesce(sum(a.banner_views) + sum(a.popup_views), 0) desc;
+revoke all on public.ad_stats_by_user from anon, authenticated;
+
+-- Ads per day, everyone together: impressions, clicks, and how many people saw / tapped.
+create or replace view public.ad_stats_by_day with (security_invoker = true) as
+  select day,
+         sum(banner_views)  as banner_views,
+         sum(banner_clicks) as banner_clicks,
+         sum(popup_views)   as popup_views,
+         sum(popup_clicks)  as popup_clicks,
+         count(*) filter (where banner_views + popup_views > 0)   as people_who_saw,
+         count(*) filter (where banner_clicks + popup_clicks > 0) as people_who_tapped
+  from public.app_usage
+  group by day
+  order by day desc;
+revoke all on public.ad_stats_by_day from anon, authenticated;
 
 -- ---------------------------------------------------------------- functions
 create or replace function public._emerger_hash(p_token text) returns text
@@ -113,7 +151,8 @@ begin
   return true;
 end $$;
 
--- Daily counts: p_days = [{"day":"2026-12-20","opens":3,"entries":2}, ...] (last 60 days only).
+-- Daily counts: p_days = [{"day":"2026-12-20","opens":3,"entries":2,"banner_views":5,
+--   "popup_views":1,"banner_clicks":0,"popup_clicks":1}, ...] (last 60 days only).
 create or replace function public.report_usage(p_token text, p_days jsonb)
 returns int language plpgsql security definer set search_path = '' as $$
 declare
@@ -128,11 +167,21 @@ begin
   for r in select * from jsonb_array_elements(p_days) loop
     if (r->>'day') ~ '^\d{4}-\d{2}-\d{2}$'
        and (r->>'day')::date between current_date - 60 and current_date + 1 then
-      insert into public.app_usage (code, day, opens, entries)
+      insert into public.app_usage (code, day, opens, entries, banner_views, popup_views, banner_clicks, popup_clicks)
       values (c, (r->>'day')::date,
               least(greatest(coalesce((r->>'opens')::int, 0), 0), 10000),
-              least(greatest(coalesce((r->>'entries')::int, 0), 0), 10000))
-      on conflict (code, day) do update set opens = excluded.opens, entries = excluded.entries;
+              least(greatest(coalesce((r->>'entries')::int, 0), 0), 10000),
+              least(greatest(coalesce((r->>'banner_views')::int, 0), 0), 10000),
+              least(greatest(coalesce((r->>'popup_views')::int, 0), 0), 10000),
+              least(greatest(coalesce((r->>'banner_clicks')::int, 0), 0), 10000),
+              least(greatest(coalesce((r->>'popup_clicks')::int, 0), 0), 10000))
+      on conflict (code, day) do update set
+        opens = excluded.opens, entries = excluded.entries,
+        -- older apps (0.0.4 and before) send no ad counts: keep what a newer app sent
+        banner_views  = greatest(public.app_usage.banner_views,  excluded.banner_views),
+        popup_views   = greatest(public.app_usage.popup_views,   excluded.popup_views),
+        banner_clicks = greatest(public.app_usage.banner_clicks, excluded.banner_clicks),
+        popup_clicks  = greatest(public.app_usage.popup_clicks,  excluded.popup_clicks);
       n := n + 1;
     end if;
   end loop;

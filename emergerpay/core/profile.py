@@ -22,9 +22,9 @@ from datetime import date, datetime, timedelta
 
 log = logging.getLogger(__name__)
 
-TERMS_VERSION = "2026-12-20"      # bump when the terms or privacy policy change: users accept again
+TERMS_VERSION = "2026-12-23"      # bump when the terms or privacy policy change: users accept again
 PROFILE_KEY = "profile"
-USAGE_KEY = "usage_days"          # {"2026-12-20": [opens, entries], ...}
+USAGE_KEY = "usage_days"          # {"2026-12-20": [opens, entries, banner views, ...], ...}
 SENT_KEY = "usage_sent"           # what Supabase already has, same shape
 TUTORIAL_KEY = "tutorial_done"
 KEEP_DAYS = 60
@@ -128,22 +128,35 @@ def forget(db) -> None:
 
 
 # -------------------------------------------------------------- usage counts
+# What is counted per day (counts only). Ads: how many times the banner / popup ad was on
+# screen, and how many times it was tapped. Rows saved by 0.0.4 or older have the first two.
+FIELDS = ("opens", "entries", "banner_views", "popup_views", "banner_clicks", "popup_clicks")
+
+
 def _days(db, key) -> dict[str, list[int]]:
     try:
         data = json.loads(db.get_setting(key) or "{}")
-        return {d: [int(v[0]), int(v[1])] for d, v in data.items() if isinstance(v, list) and len(v) == 2}
+        out = {}
+        for d, v in data.items():
+            if isinstance(v, list) and 2 <= len(v) <= len(FIELDS):
+                out[d] = [int(x) for x in v] + [0] * (len(FIELDS) - len(v))
+        return out
     except (ValueError, TypeError):
         return {}
 
 
 def count(db, what: str, day: date | datetime | None = None) -> None:
-    """Add one app open ('opens') or one new expense ('entries') to today's count."""
+    """Add one to today's count of `what` (one of FIELDS: an app open, a new expense, an ad seen
+    or tapped)."""
+    if what not in FIELDS:
+        raise ValueError(f"unknown count {what!r}")
     day = day or date.today()
     if isinstance(day, datetime):
         day = day.date()
     days = _days(db, USAGE_KEY)
-    row = days.setdefault(day.isoformat(), [0, 0])
-    row[0 if what == "opens" else 1] = min(row[0 if what == "opens" else 1] + 1, 10000)
+    row = days.setdefault(day.isoformat(), [0] * len(FIELDS))
+    i = FIELDS.index(what)
+    row[i] = min(row[i] + 1, 10000)
     cutoff = (day - timedelta(days=KEEP_DAYS)).isoformat()
     days = {d: v for d, v in days.items() if d >= cutoff}
     db.set_setting(USAGE_KEY, json.dumps(days, sort_keys=True))
@@ -240,7 +253,7 @@ def _sync(db, remote, version, post) -> Profile | None:
         return None
     days = unsent(db)
     if days:
-        rows = [{"day": d, "opens": v[0], "entries": v[1]} for d, v in sorted(days.items())[-KEEP_DAYS:]]
+        rows = [{"day": d, **dict(zip(FIELDS, v))} for d, v in sorted(days.items())[-KEEP_DAYS:]]
         rpc(remote, "report_usage", {"p_token": p.token, "p_days": rows}, post)
         mark_sent(db, days)
     return p

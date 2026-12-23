@@ -50,7 +50,7 @@ class _Bar(Widget):
 
 class UpdatePopup(ModalView):
     """One tap: 'Update' downloads the new version inside the app, checks it, and opens Android's
-    installer (one more tap there). Optional: 'Later'. Required: can't be closed until updated."""
+    installer (one more tap there). Optional: 'Not now'. Required: can't be closed until updated."""
 
     def __init__(self, release, current: str, status: str, **kw):
         super().__init__(auto_dismiss=False, size_hint=(0.9, None), background="",
@@ -103,7 +103,7 @@ class UpdatePopup(ModalView):
             row.add_widget(stop)
             return
         if not self.required:
-            later = secondary(text="Later")
+            later = secondary(text="Not now")
             later.bind(on_release=lambda *_: self.dismiss())
             row.add_widget(later)
         if state == "failed":

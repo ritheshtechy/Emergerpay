@@ -35,6 +35,19 @@ class AdImage(ButtonBehavior, Image):
     pass
 
 
+def count(what: str) -> None:
+    """Today's ad counts (sent with the profile's daily counts; see core/profile.FIELDS)."""
+    a = app()
+    if a is None or getattr(a, "db", None) is None:
+        return
+    try:
+        from ..core import profile
+
+        profile.count(a.db, what)
+    except Exception:  # noqa: BLE001 - counting must never break the ad
+        pass
+
+
 class AdBanner(BoxLayout):
     """Slim ad strip under the page title. Taps open the ad's link."""
 
@@ -71,8 +84,18 @@ class AdBanner(BoxLayout):
         h = width * th / tw if tw and th else dp(52)
         self.height = min(BANNER_MAX_HEIGHT, max(dp(36), h)) + dp(6)
 
+    @property
+    def showing(self) -> bool:
+        return bool(self.link) and not self.disabled and self.opacity > 0
+
+    def seen(self) -> None:
+        """The page with this banner came on screen: one banner view."""
+        if self.showing:
+            count("banner_views")
+
     def open(self) -> None:
         if self.link:
+            count("banner_clicks")
             app().platform.open_url(self.link)
 
 
@@ -102,7 +125,7 @@ class AdPopup(ModalView):
         box.add_widget(top)
 
         self.image = AdImage(source=ad.image, fit_mode="contain")
-        self.image.bind(on_release=lambda *_: app().platform.open_url(ad.link))
+        self.image.bind(on_release=lambda *_: self._open_link())
         holder = AnchorLayout()
         holder.add_widget(self.image)
         box.add_widget(holder)
@@ -111,6 +134,13 @@ class AdPopup(ModalView):
         self.image.bind(texture_size=lambda *_: self._fit())
         self._tick(0)
         self._ev = Clock.schedule_interval(self._tick, 1) if self.left else None
+
+    def _open_link(self):
+        count("popup_clicks")
+        app().platform.open_url(self.ad.link)
+
+    def on_open(self):
+        count("popup_views")
 
     def _fit(self):
         tw, th = self.image.texture_size

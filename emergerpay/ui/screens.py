@@ -220,7 +220,8 @@ class BaseScreen(Screen):
         if self.ads:
             from .ads import AdBanner
 
-            self.root_box.add_widget(AdBanner())
+            self.ad_banner = AdBanner()
+            self.root_box.add_widget(self.ad_banner)
         self.fixed = BoxLayout(orientation="vertical", size_hint_y=None, height=0, padding=[dp(16), 0],
                                spacing=dp(10))
         self.fixed.bind(minimum_height=self.fixed.setter("height"))
@@ -254,6 +255,11 @@ class BaseScreen(Screen):
     def on_pre_enter(self, *a):
         self.header.title = _(self.title)
         self.refresh()
+
+    def on_enter(self, *a):
+        banner = getattr(self, "ad_banner", None)
+        if banner is not None:
+            banner.seen()
 
     def refresh(self) -> None:
         pass
