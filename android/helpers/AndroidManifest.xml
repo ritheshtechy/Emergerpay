@@ -4,6 +4,8 @@
     <uses-sdk android:minSdkVersion="26" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- one-tap update: open Android's installer for the APK EMerger downloaded (website version only) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application>
         <!-- "Share" target: copies the receipt and opens EMerger in its own task (see ShareActivity). -->
         <activity android:name="org.emerger.helpers.ShareActivity"

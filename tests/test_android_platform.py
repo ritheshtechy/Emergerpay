@@ -224,3 +224,13 @@ def test_fingerprint_status_and_prompt(plat):
     gate.nextCode = 1
     plat.authenticate_fingerprint(got.append)
     assert got == [True, False]
+
+
+def test_one_tap_update_opens_the_installer(plat):
+    inst = plat.J("org.emerger.helpers.UpdateInstaller")
+    assert plat.can_install_updates
+    for answer in ("started", "need_permission", "failed"):
+        inst.next = answer
+        assert plat.install_apk("/cache/updates/EMerger-0.0.5.apk") == answer
+    assert inst.lastPath == "/cache/updates/EMerger-0.0.5.apk"
+    assert str(plat.cache_dir()).endswith("cache")

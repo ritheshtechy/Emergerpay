@@ -713,6 +713,9 @@ class EMergerPayApp(App):
         import time
 
         away = time.time() - (self._paused_at or time.time())
+        waiting = getattr(self, "_update_popup", None)
+        if waiting is not None:
+            Clock.schedule_once(lambda dt: waiting.resumed(), 0.3)   # back from 'allow installs'
         if away > 60:
             profile.count(self.db, "opens")
             self.sync_profile()

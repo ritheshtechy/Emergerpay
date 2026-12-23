@@ -372,6 +372,18 @@ class AndroidPlatform(Platform):
             log.exception("share failed")
         return saved
 
+    can_install_updates = True
+
+    def cache_dir(self) -> Path:
+        return Path(str(self.activity.getCacheDir().getAbsolutePath()))
+
+    def install_apk(self, path: str) -> str:
+        try:
+            return str(self.autoclass("org.emerger.helpers.UpdateInstaller").install(self.activity, str(path)))
+        except Exception:
+            log.exception("could not open the installer")
+            return "failed"
+
     def open_url(self, url: str) -> bool:
         try:
             Uri = self.autoclass("android.net.Uri")

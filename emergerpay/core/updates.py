@@ -44,6 +44,7 @@ class Release:
     apk_url: str
     notes: str = ""
     size_mb: int = 0
+    apk_sha256: str = ""      # checked before installing (one-tap update)
 
     def status(self, current: str) -> str | None:
         """None (up to date), OPTIONAL or REQUIRED for the installed version `current`."""
@@ -70,7 +71,9 @@ def release_from_row(row: dict) -> Release:
         size = max(0, min(500, int(row.get("size_mb") or 0)))
     except (TypeError, ValueError):
         size = 0
-    return Release(latest, minimum, url, notes.strip()[:500], size)
+    from .apk_update import clean_sha256
+
+    return Release(latest, minimum, url, notes.strip()[:500], size, clean_sha256(row.get("apk_sha256")))
 
 
 def prompt_due(release: Release, current: str, last_prompt: str | None, today: date | None = None) -> bool:
@@ -101,11 +104,15 @@ class UpdateChecker:
     def _supabase_rows(remote) -> list[dict]:
         from .remote import fetch_rows
 
-        return fetch_rows(remote, "app_release", "latest_version,min_version,apk_url,notes,size_mb")
+        try:
+            return fetch_rows(remote, "app_release", "latest_version,min_version,apk_url,notes,size_mb,apk_sha256")
+        except Exception:  # noqa: BLE001 - table made before 0.0.4 has no apk_sha256 column yet
+            return fetch_rows(remote, "app_release", "latest_version,min_version,apk_url,notes,size_mb")
 
     def cached(self) -> Release | None:
         try:
-            return Release(**json.loads((self.dir / "release.json").read_text()))
+            data = json.loads((self.dir / "release.json").read_text())
+            return Release(**{k: v for k, v in data.items() if k in Release.__dataclass_fields__})
         except (OSError, ValueError, TypeError):
             return None
 

@@ -129,3 +129,8 @@ cp "$APK" bin/EMerger.apk
 echo
 echo "Signed release APK: bin/EMerger.apk (version $VERSION, $(du -m bin/EMerger.apk | cut -f1) MB)"
 echo "SHA-256 of the file: $(sha256sum bin/EMerger.apk | cut -d' ' -f1)"
+echo
+echo "After uploading it (gh release create v$VERSION bin/EMerger.apk ...), update Supabase:"
+echo "  Table Editor > app_release: latest_version = $VERSION,"
+echo "  apk_sha256 = $(sha256sum bin/EMerger.apk | cut -d' ' -f1)"
+echo "  (the app checks the downloaded update against this before installing it)"

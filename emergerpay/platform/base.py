@@ -90,6 +90,16 @@ class Platform:
     def vibrate(self) -> None:
         pass
 
+    # ------------------------------------------------ one-tap update
+    can_install_updates = False       # Android only: download the APK and open the installer
+
+    def cache_dir(self) -> Path:
+        return self.data_dir() / "cache"
+
+    def install_apk(self, path: str) -> str:
+        """Open Android's installer: "started", "need_permission" (switch opened) or "failed"."""
+        return "failed"
+
     def open_url(self, url: str) -> bool:
         """Open a web page in the browser (the ad links)."""
         import webbrowser

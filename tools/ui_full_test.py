@@ -1570,14 +1570,14 @@ def _():
     assert app.check_updates(force=True) is True
 
 
-@step("optional notice: version, what's new; Download opens the APK link", 0.5)
+@step("optional notice: version, what's new; Update (no installer here) opens the APK link", 0.5)
 def _():
     assert update_popup() is not None, "no update notice"
     expect_text("Update available")
     expect_text("Faster receipts")
     shot("15_update")
     n = len(OPENED)
-    tap("Download update")
+    tap("Update")
     assert OPENED[n:] == [RELEASE["apk_url"]]
 
 
@@ -1593,13 +1593,13 @@ def _():
     assert app.show_update_notice() is True
 
 
-@step("required: no Later; Back and Download don't close it")
+@step("required: no Later; Back and Update don't close it")
 def _():
     p = update_popup()
     expect_text("Please update EMerger")
     assert find("Later") is None
     back()
-    tap("Download update")
+    tap("Update")
     assert update_popup() is p
     p.dismiss(animation=False)
     RELEASE["min_version"] = "0.0.0"
