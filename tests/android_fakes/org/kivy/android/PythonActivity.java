@@ -8,6 +8,7 @@ public class PythonActivity extends Context {
   public android.hardware.camera2.CameraManager cameras = new android.hardware.camera2.CameraManager();
   public PackageManager getPackageManager(){ return new android.app.ApplicationPackageManager(); }
   public File getFilesDir(){ return new File(System.getProperty("java.io.tmpdir"), "emp_files"); }
+  public File getCacheDir(){ return new File(System.getProperty("java.io.tmpdir"), "emp_cache"); }
   public File getExternalFilesDir(String t){ return new File(System.getProperty("java.io.tmpdir"), "emp_ext"); }
   public void startActivityForResult(Intent i, int code){ lastStarted=i; lastRequest=code; }
   public void startActivity(Intent i){ lastStarted=i; }

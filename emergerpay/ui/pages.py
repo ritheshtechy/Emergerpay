@@ -37,31 +37,59 @@ class SecurityPage(Page):
         a = app()
         b = self.body
         b.clear_widgets()
-        rows = []
-        rows.append(_toggle_row("lock", "App lock", "Ask for a PIN when EMerger opens" if not a.lock.enabled
-                                else "On · 4-digit PIN", a.lock.enabled, self._lock))
-        if a.lock.enabled:
+        lock = a.lock
+        rows = [_toggle_row("lock", "PIN lock", "On · ask for your EMerger PIN" if lock.pin_enabled
+                            else "Ask for a 4-digit EMerger PIN", lock.pin_enabled, self._pin)]
+        if lock.pin_enabled:
             change = K.SettingRow("pencil", "Change PIN", "")
-            change.bind(on_release=lambda *_: a.go("set_pin_page"))
+            change.bind(on_release=lambda *_: self._open_pin("set"))
             rows.append(change)
-            if a.platform.biometric_available():
-                rows.append(_toggle_row("fingerprint", "Use fingerprint too", "Or your phone's screen lock",
-                                        a.lock.biometric, lambda v: a.lock.set_biometric(v)))
+        status = a.platform.fingerprint_status()
+        usable = status in (a.platform.FP_OK, a.platform.FP_UNSUPPORTED)
+        sub = {a.platform.FP_OK: "Unlock with your fingerprint; your phone's lock is the backup",
+               a.platform.FP_UNSUPPORTED: "Uses your phone's screen lock",
+               a.platform.FP_NONE_ENROLLED: "Add a fingerprint in your phone's Settings first",
+               a.platform.FP_NO_SCREEN_LOCK: "Set a screen lock on your phone first",
+               }.get(status, "This phone has no fingerprint sensor")
+        fp = _toggle_row("fingerprint", "Fingerprint lock", "On · " + sub if lock.biometric and usable else sub,
+                         lock.biometric and usable, self._fingerprint)
+        if not usable and not lock.biometric:
+            fp.disabled = True
+            fp.opacity = 0.5
+        rows.append(fp)
         hide = a.db.get_setting("secure_screen", "1") == "1"
         rows.append(_toggle_row("eye_off", "Hide in screenshots", "And in the recent-apps screen", hide,
                                 self._hide))
         b.add_widget(K.list_card(rows))
-        b.add_widget(K.small("Your EMerger PIN is only for this app. Never use your UPI PIN here.",
+        b.add_widget(K.small("Use one lock, or both: then EMerger asks for your fingerprint first, and the PIN "
+                             "works too. Your EMerger PIN is only for this app. Never use your UPI PIN here.",
                              halign="center"))
 
-    def _lock(self, on):
+    def _open_pin(self, purpose):
         a = app()
-        if on and not a.lock.enabled:
-            a.go("set_pin_page")
-        elif not on and a.lock.enabled:
-            a.lock.disable()
-            toast("App lock is off")
+        a.sm.get_screen("set_pin_page").purpose = purpose
+        a.go("set_pin_page")
+
+    def _pin(self, on):
+        a = app()
+        if on and not a.lock.pin_enabled:
+            self._open_pin("set")
+        elif not on and a.lock.pin_enabled:
+            self._open_pin("off")            # asks for the current PIN first
+
+    def _fingerprint(self, on):
+        a = app()
+        if bool(on) == a.lock.biometric:
+            return
+
+        def done(ok):
+            if ok:
+                a.lock.set_biometric(bool(on))
+                toast("Fingerprint lock is on" if on else "Fingerprint lock is off")
+            else:
+                toast("Fingerprint not confirmed: nothing changed")
             self.refresh()
+        a.platform.authenticate_fingerprint(done)
 
     def _hide(self, on):
         a = app()
@@ -74,10 +102,12 @@ class SetPinPage(Page):
 
     title = "Set PIN"
     scroll = False
+    purpose = "set"          # "set": create / change the PIN; "off": confirm the PIN to turn the lock off
 
     def on_pre_enter(self, *a):
         self.first = ""
         self.pin = ""
+        self.title = "Turn off PIN lock" if self.purpose == "off" else "Set PIN"
         super().on_pre_enter(*a)
 
     def refresh(self):
@@ -85,19 +115,18 @@ class SetPinPage(Page):
         b = self.body
         b.clear_widgets()
         b.add_widget(K.spacer(dp(10)))
-        b.add_widget(K.label("Repeat your PIN" if self.first else "Create a 4-digit PIN", size=sp(14),
-                             color=T.INK2, halign="center"))
-        self.dots = PinDots(count=4)
+        prompt = ("Enter your current PIN" if self.purpose == "off" else
+                  "Repeat your PIN" if self.first else "Create a 4-digit PIN")
+        b.add_widget(K.label(prompt, size=sp(14), color=T.INK2, halign="center"))
+        self.dots = PinDots(count=(a.lock.pin_length or 4) if self.purpose == "off" else 4)
         b.add_widget(_middle_row(self.dots))
         b.add_widget(K.spacer(dp(6)))
         b.add_widget(K.NumPad(self._key, decimal=False, outlined=True))
-        if a.platform.biometric_available():
-            b.add_widget(K.spacer(dp(8)))
-            b.add_widget(K.list_card([_toggle_row("shield", "Use fingerprint too", "", a.lock.biometric,
-                                                  lambda v: a.lock.set_biometric(v))]))
         b.add_widget(Widget())
 
     def _key(self, key):
+        if self.purpose == "off":
+            return self._key_off(key)
         self.pin = self.pin[:-1] if key == "back" else (self.pin + key)[:4]
         self.dots.filled = len(self.pin)
         if len(self.pin) < 4:
@@ -119,8 +148,28 @@ class SetPinPage(Page):
             self.first = self.pin = ""
             self.refresh()
             return
-        toast("App lock is on")
+        toast("PIN lock is on")
         a.go_back()
+
+    def _key_off(self, key):
+        a = app()
+        need = a.lock.pin_length or 4
+        self.pin = self.pin[:-1] if key == "back" else (self.pin + key)[:need]
+        self.dots.filled = len(self.pin)
+        if len(self.pin) < need:
+            return
+        wait = a.lock.locked_out_for()
+        if wait:
+            toast(f"Too many attempts. Try again in {wait}s.")
+        elif a.lock.verify(self.pin):
+            a.lock.disable_pin()
+            toast("PIN lock is off")
+            a.go_back()
+            return
+        else:
+            toast("Wrong PIN")
+        self.pin = ""
+        self.refresh()
 
 
 # ============================================================== preferences

@@ -34,7 +34,7 @@ See **[SECURITY.md](SECURITY.md)** for the protections and the go-live checklist
 ```
 main.py                         app entry point (Buildozer packages this)
 buildozer.spec                  Android build settings
-android/share_intent_filters.xml  puts EMerger in the Share menu (images and text)
+android/helpers/                 Java helpers; ShareActivity puts EMerger in the Share menu (images and text)
 android/helpers/                Java: reminder alarms + notifications, export sharing/Downloads
 android/emergerpay-helpers.aar  the built helpers (rebuild with android/helpers/build.sh)
 emergerpay/

@@ -57,6 +57,7 @@ class AndroidPlatform(Platform):
         self._handlers: dict[int, Callable] = {}
         activity.bind(on_activity_result=self._on_activity_result, on_new_intent=self._on_new_intent)
         self._share_handler: Callable | None = None
+        self._fp_listeners: set = set()
         # Java helpers from android/emergerpay-helpers.aar (alarms, notifications, file sharing).
         self.Reminders = autoclass("org.emerger.helpers.Reminders")
         self.ExportProvider = autoclass("org.emerger.helpers.ExportProvider")
@@ -125,6 +126,19 @@ class AndroidPlatform(Platform):
             stream.close()
         return out
 
+    def _shared_copy(self, path: str) -> str | None:
+        """Move the receiver's copy into our data folder (only a file inside our own cache)."""
+        import shutil
+
+        cache = Path(jstr(self.activity.getCacheDir().getAbsolutePath())).resolve()
+        src = Path(path).resolve()
+        if cache not in src.parents or not src.is_file() or src.stat().st_size > MAX_SHARED_BYTES:
+            return None
+        out = self.data_dir() / "shared_receipt.img"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), out)
+        return str(out)
+
     def set_share_handler(self, handler: Callable) -> None:
         """handler(SharedItem) is called on the UI thread for every receipt shared to the app."""
         self._share_handler = handler
@@ -137,6 +151,17 @@ class AndroidPlatform(Platform):
         if intent is None or jstr(intent.getAction()) != self.Intent.ACTION_SEND:
             return None
         text = jstr(intent.getStringExtra(self.Intent.EXTRA_TEXT))[:MAX_SHARED_TEXT]
+        # From ShareActivity (the Share-menu target): it already copied the screenshot into our
+        # cache and opened us in our own task.
+        copied = jstr(intent.getStringExtra("org.emerger.SHARED_PATH"))
+        relayed_error = jstr(intent.getStringExtra("org.emerger.SHARED_ERROR"))
+        if copied or relayed_error:
+            self.activity.setIntent(self.Intent())
+            image = self._shared_copy(copied) if copied else None
+            error = relayed_error or ("" if image or not copied else "Couldn't open the shared file.")
+            if not image and not text and not error:
+                return None
+            return SharedItem(image_path=image, text=text, error=error)
         uri = intent.getParcelableExtra(self.Intent.EXTRA_STREAM)
         if uri is not None:
             from jnius import cast  # type: ignore
@@ -244,6 +269,46 @@ class AndroidPlatform(Platform):
             return bool(self._keyguard().isDeviceSecure())
         except Exception:
             return False
+
+    def fingerprint_status(self) -> str:
+        try:
+            code = int(self.autoclass("org.emerger.helpers.BiometricGate").status(self.activity))
+        except Exception:
+            log.exception("fingerprint status failed")
+            return self.FP_NO_HARDWARE
+        return {0: self.FP_OK, 1: self.FP_NONE_ENROLLED, 2: self.FP_NO_HARDWARE, 3: self.FP_UNSUPPORTED,
+                4: self.FP_NO_SCREEN_LOCK}.get(code, self.FP_NO_HARDWARE)
+
+    def authenticate_fingerprint(self, on_done: Callable[[bool], None]) -> None:
+        """BiometricPrompt via org.emerger.helpers.BiometricGate; Android 8: the phone's unlock screen."""
+        if self.fingerprint_status() == self.FP_UNSUPPORTED:
+            self.authenticate_device(on_done)
+            return
+        from jnius import PythonJavaClass, java_method  # type: ignore
+
+        platform = self
+
+        class Listener(PythonJavaClass):
+            __javainterfaces__ = ["org/emerger/helpers/BiometricGate$Listener"]
+            __javacontext__ = "app"
+
+            @java_method("(ILjava/lang/String;)V")
+            def onResult(self, code, message):
+                platform._fp_listeners.discard(self)
+                if code == 2:                       # Android 9: "Use phone lock"
+                    _main(platform.authenticate_device, on_done)
+                else:
+                    _main(on_done, code == 0)
+
+        listener = Listener()
+        self._fp_listeners.add(listener)            # keep it alive until Java calls back
+        try:
+            self.autoclass("org.emerger.helpers.BiometricGate").authenticate(
+                self.activity, "Unlock EMerger", "Touch the fingerprint sensor", listener)
+        except Exception:
+            log.exception("fingerprint prompt failed")
+            self._fp_listeners.discard(listener)
+            self.authenticate_device(on_done)
 
     def authenticate_device(self, on_done: Callable[[bool], None]) -> None:
         """Device biometrics / screen lock via the system confirm-credential screen."""

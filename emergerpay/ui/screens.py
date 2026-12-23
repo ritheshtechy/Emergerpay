@@ -267,7 +267,7 @@ class BaseScreen(Screen):
 
 # ==================================================================== lock
 class LockScreen(BaseScreen):
-    """FR-2: local app lock (device biometrics or app PIN)."""
+    """FR-2: app lock: an EMerger PIN, the phone's fingerprint, or both (fingerprint first)."""
 
     title = ""
     back = False
@@ -290,20 +290,36 @@ class LockScreen(BaseScreen):
             rr = RoundedRectangle(radius=[dp(20)], pos=mark.pos, size=mark.size)
         mark.bind(pos=lambda w, v: setattr(rr, "pos", v), size=lambda w, v: setattr(rr, "size", v))
         b.add_widget(_middle_row(mark))
+        a = app()
+        fingerprint = a.lock.biometric
+        if not a.lock.pin_enabled:
+            # Fingerprint lock only: the system prompt (the phone's own lock is its backup).
+            b.add_widget(txt("[b]EMerger is locked[/b]", size=T.FONT_LG, halign="center"))
+            b.add_widget(muted("Unlock with your fingerprint or your phone's screen lock.", halign="center"))
+            self.msg = muted("", halign="center", color=T.DANGER)
+            b.add_widget(self.msg)
+            b.add_widget(Widget(size_hint_y=None, height=dp(12)))
+            bio = AppButton(text="Unlock with fingerprint")
+            bio.bind(on_release=lambda *_: a.platform.authenticate_fingerprint(self._bio))
+            b.add_widget(bio)
+            Clock.schedule_once(lambda dt: a.platform.authenticate_fingerprint(self._bio), 0.3)
+            self.dots = PinDots(count=4)
+            b.add_widget(Widget())
+            self._pad = _PinValue(self)
+            return
         b.add_widget(txt("[b]Enter app PIN[/b]", size=T.FONT_LG, halign="center"))
         b.add_widget(muted("This is your EMerger lock, not your UPI PIN.", halign="center"))
-        a = app()
         self.dots = PinDots(count=a.lock.pin_length or 4)
         b.add_widget(_middle_row(self.dots))
         self.msg = muted("", halign="center", color=T.DANGER)
         b.add_widget(self.msg)
         pad = NumPad(self._key, decimal=False, outlined=True)
         b.add_widget(pad)
-        if a.lock.biometric and a.platform.biometric_available():
-            bio = secondary(text="Use fingerprint / screen lock")
-            bio.bind(on_release=lambda *_: a.platform.authenticate_device(self._bio))
+        if fingerprint:
+            bio = secondary(text="Use fingerprint")
+            bio.bind(on_release=lambda *_: a.platform.authenticate_fingerprint(self._bio))
             b.add_widget(bio)
-            Clock.schedule_once(lambda dt: a.platform.authenticate_device(self._bio), 0.3)
+            Clock.schedule_once(lambda dt: a.platform.authenticate_fingerprint(self._bio), 0.3)
         b.add_widget(Widget())
         self._pad = _PinValue(self)
 
@@ -316,6 +332,8 @@ class LockScreen(BaseScreen):
     def _bio(self, ok):
         if ok:
             app().unlocked()
+        elif hasattr(self, "msg") and not app().lock.pin_enabled:
+            self.msg.text = "Not unlocked. Tap the button to try again."
 
     def _on_pin(self, pad, value):
         self.dots.filled = len(value)

@@ -61,6 +61,18 @@ class Platform:
     def authenticate_device(self, on_done: Callable[[bool], None]) -> None:
         on_done(False)
 
+    # Fingerprint lock: status() is one of these.
+    FP_OK, FP_NONE_ENROLLED, FP_NO_HARDWARE, FP_UNSUPPORTED, FP_NO_SCREEN_LOCK = (
+        "ok", "none_enrolled", "no_hardware", "unsupported", "no_screen_lock")
+
+    def fingerprint_status(self) -> str:
+        """Can this phone unlock EMerger with a fingerprint? One of the FP_ values."""
+        return self.FP_NO_HARDWARE
+
+    def authenticate_fingerprint(self, on_done: Callable[[bool], None]) -> None:
+        """Show the fingerprint prompt (the phone's own lock as a fallback); on_done(ok)."""
+        on_done(False)
+
     # ---- notifications / sharing -------------------------------------
     def notify(self, title: str, body: str) -> None:
         pass

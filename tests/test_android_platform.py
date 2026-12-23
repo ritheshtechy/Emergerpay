@@ -179,3 +179,48 @@ def test_shared_file_too_large_is_refused(plat, monkeypatch):
     monkeypatch.setattr(plat, "_copy_uri", lambda uri, name: real(uri, name, max_bytes=3))
     item = plat.take_shared()
     assert item.image_path is None and "too large" in item.error
+
+
+def test_share_from_the_receiver_activity(plat, tmp_path):
+    """ShareActivity copied the screenshot into the cache and passed the path: we take it."""
+    import os
+
+    cache = Path(plat.activity.getCacheDir().getAbsolutePath()) / "shared"
+    cache.mkdir(parents=True, exist_ok=True)
+    src = cache / "receipt_1.img"
+    src.write_bytes(b"PNG..")
+    Intent = plat.J("android.content.Intent")
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("org.emerger.SHARED_PATH", str(src))
+    plat.activity.setIntent(shared)
+    item = plat.take_shared()
+    assert item and Path(item.image_path).read_bytes() == b"PNG.." and not src.exists()
+    assert plat.take_shared() is None
+    # a path outside our own cache is never read
+    outside = tmp_path / "secret.img"
+    outside.write_bytes(b"x")
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("org.emerger.SHARED_PATH", str(outside))
+    plat.activity.setIntent(shared)
+    item = plat.take_shared()
+    assert item.image_path is None and item.error and os.path.exists(outside)
+    # an error from the receiver is shown
+    shared = Intent("android.intent.action.SEND")
+    shared.putExtra("org.emerger.SHARED_ERROR", "This file is too large to be a receipt screenshot.")
+    plat.activity.setIntent(shared)
+    assert "too large" in plat.take_shared().error
+
+
+def test_fingerprint_status_and_prompt(plat):
+    gate = plat.J("org.emerger.helpers.BiometricGate")
+    for code, want in ((0, plat.FP_OK), (1, plat.FP_NONE_ENROLLED), (2, plat.FP_NO_HARDWARE),
+                       (4, plat.FP_NO_SCREEN_LOCK)):
+        gate.nextStatus = code
+        assert plat.fingerprint_status() == want
+    gate.nextStatus = 0
+    got = []
+    gate.nextCode = 0
+    plat.authenticate_fingerprint(got.append)
+    gate.nextCode = 1
+    plat.authenticate_fingerprint(got.append)
+    assert got == [True, False]

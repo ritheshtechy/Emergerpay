@@ -227,6 +227,12 @@ def shot(name):
         Window.screenshot(name=os.path.join(SHOTS, f"{name}.png"))
 
 
+def NumPadType():
+    from emergerpay.ui.kit import NumPad
+
+    return NumPad
+
+
 def payment_count():
     return len(app.db.list_payments())
 
@@ -1067,7 +1073,60 @@ def _():
     assert app.db.get_setting("secure_screen") == "0"
     tap("Hide in screenshots")
     assert app.db.get_setting("secure_screen") == "1"
-    tap("App lock")
+
+
+@step("fingerprint lock: its own switch, off when the phone can't", 0.5)
+def _():
+    # The test machine has no sensor: the switch says why and does nothing.
+    expect_text("Fingerprint lock")
+    expect_text("no fingerprint sensor")
+    assert not app.lock.biometric
+
+
+@step("fingerprint lock alone (phone confirms): no PIN needed", 0.5)
+def _():
+    app.platform.fingerprint_status = lambda: app.platform.FP_OK
+    app.platform.authenticate_fingerprint = lambda done: done(True)
+    app.sm.current_screen.refresh()
+    tap("Fingerprint lock")
+    assert app.lock.biometric and not app.lock.pin_enabled and app.lock.enabled
+
+
+FINGER = []          # fingerprint prompts shown (the test answers them)
+
+
+@step("locked with fingerprint only: no keypad; fingerprint unlocks", 0.6)
+def _():
+    FINGER.clear()
+    app.platform.authenticate_fingerprint = lambda done: FINGER.append(done)
+    app.show_lock()
+
+
+@step("fingerprint-only lock screen", 0.6)
+def _():
+    screen_is("lock")
+    expect_text("Unlock with fingerprint")
+    assert not any(isinstance(w, NumPadType()) for w in app.sm.current_screen.walk())
+    assert FINGER, "the fingerprint prompt should open by itself"
+    FINGER[-1](False)                            # not recognised: stays locked
+    assert app.locked
+    tap("Unlock with fingerprint")
+    FINGER[-1](True)
+    assert not app.locked
+
+
+@step("fingerprint lock off again (phone confirms)", 0.6)
+def _():
+    app.platform.authenticate_fingerprint = lambda done: done(True)
+    screen_is("security_page")             # unlocking returns to where the user was
+    app.sm.current_screen.refresh()
+
+
+@step("fingerprint switch off", 0.5)
+def _():
+    tap("Fingerprint lock")
+    assert not app.lock.biometric and not app.lock.enabled
+    tap("PIN lock")
 
 
 @step("set PIN (starts with 0), twice", 0.8)
@@ -1084,9 +1143,80 @@ def _():
 
 @step("lock is on, back on Security", 0.6)
 def _():
-    assert app.lock.enabled
+    assert app.lock.enabled and app.lock.pin_enabled and not app.lock.biometric
     screen_is("security_page")
     expect_text("Change PIN")
+
+
+@step("both locks: fingerprint added to the PIN", 0.5)
+def _():
+    tap("Fingerprint lock")
+    assert app.lock.pin_enabled and app.lock.biometric
+
+
+@step("both: lock screen has the keypad and a fingerprint button", 0.6)
+def _():
+    FINGER.clear()
+    app.platform.authenticate_fingerprint = lambda done: FINGER.append(done)
+    app.show_lock()
+
+
+@step("both-locks screen; PIN still works", 0.6)
+def _():
+    screen_is("lock")
+    expect_text("Enter app PIN")
+    expect_text("Use fingerprint")
+    assert FINGER, "fingerprint asked first"
+    FINGER[-1](False)                            # finger not recognised: the PIN still works
+    keypad("0426")
+    assert not app.locked
+
+
+@step("PIN lock off needs the current PIN", 0.6)
+def _():
+    app.platform.authenticate_fingerprint = lambda done: done(True)
+    screen_is("security_page")             # unlocking returns to where the user was
+    app.sm.current_screen.refresh()
+
+
+@step("PIN off: wrong PIN refused", 0.6)
+def _():
+    tap("PIN lock")
+    screen_is("set_pin_page")
+    expect_text("Enter your current PIN")
+    keypad("1111")
+    assert app.lock.pin_enabled
+
+
+@step("PIN off: right PIN turns it off; fingerprint lock stays", 0.6)
+def _():
+    keypad("0426")
+    assert not app.lock.pin_enabled and app.lock.biometric
+
+
+@step("PIN lock back on for the rest of the test", 0.6)
+def _():
+    screen_is("security_page")
+    tap("Fingerprint lock")                     # fingerprint off
+    assert not app.lock.biometric
+    tap("PIN lock")
+
+
+@step("set the PIN again", 0.8)
+def _():
+    screen_is("set_pin_page")
+    keypad("0426")
+
+
+@step("repeat it", 0.8)
+def _():
+    keypad("0426")
+
+
+@step("PIN lock on; back", 0.6)
+def _():
+    assert app.lock.pin_enabled
+    screen_is("security_page")
     back()
 
 
