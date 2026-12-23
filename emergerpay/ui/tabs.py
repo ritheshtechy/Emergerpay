@@ -226,11 +226,17 @@ class HomeScreen(BaseScreen):
 
     def _pick_period(self, period):
         self.period, self.bar = period, None
-        self._rebuild(1)
+        self._redraw_slide(1)
 
     def _pick_bar(self, i):
         self.bar = i
-        self._rebuild(1)
+        self._redraw_slide(1)
+
+    def _redraw_slide(self, i):
+        """Redraw just one dashboard (a tap must answer at once, not rebuild the whole screen)."""
+        build = (self._dash_total, self._dash_bars, self._dash_top)[i]
+        self.slide = i
+        self.carousel.replace_slide(i, build())
 
     def _dash_top(self):
         a = app()
@@ -277,7 +283,7 @@ class HomeScreen(BaseScreen):
 
     def _shift_top(self, d):
         self.top_month = max(0, min(11, self.top_month + d))
-        self._rebuild(2)
+        self._redraw_slide(2)
 
     def _rebuild(self, slide):
         self.slide = slide

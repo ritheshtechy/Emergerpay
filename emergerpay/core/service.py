@@ -303,22 +303,45 @@ class PaymentService:
     # ------------------------------------------------------------ categories
     CATEGORY_COLORS = ("#0f6b5c", "#2563eb", "#9333ea", "#db2777", "#ea580c", "#ca8a04", "#16a34a", "#0891b2")
 
-    def add_category(self, name: str) -> Category:
-        """Add a category; a removed one with the same name comes back instead."""
-        name = " ".join((name or "").split())
-        if not name:
-            raise ValueError("Type a name for the category")
-        if len(name) > 30:
-            raise ValueError("Keep the name under 30 characters")
+    def add_category(self, name: str, icon: str = "", color: str | None = None,
+                     business: bool = False) -> Category:
+        """Add a category (with a picture and colour); a removed one with the same name comes back instead."""
+        name = self._category_name(name)
         old = self.db.find_category(name)
         if old is not None:
             if not old.is_hidden:
                 raise ValueError(f"'{old.name}' is already a category")
             old.is_hidden = False
+            old.icon, old.color, old.business = icon or old.icon, color or old.color, business
             self.db.update_category(old)
             return old
-        color = self.CATEGORY_COLORS[len(self.db.list_categories(include_hidden=True)) % len(self.CATEGORY_COLORS)]
-        return self.db.add_category(name, color=color)
+        if color is None:
+            color = self.CATEGORY_COLORS[len(self.db.list_categories(include_hidden=True)) % len(self.CATEGORY_COLORS)]
+        return self.db.add_category(name, icon=icon, color=color, business=business)
+
+    def edit_category(self, category_id: int, name: str, icon: str | None = None, color: str | None = None,
+                      business: bool | None = None) -> Category:
+        cat = self.db.get_category(category_id)
+        if cat is None:
+            raise ValueError("That category no longer exists")
+        cat.name = self._category_name(name)
+        if icon is not None:
+            cat.icon = icon
+        if color is not None:
+            cat.color = color
+        if business is not None:
+            cat.business = business
+        self.db.update_category(cat)
+        return cat
+
+    @staticmethod
+    def _category_name(name: str) -> str:
+        name = " ".join((name or "").split())
+        if not name:
+            raise ValueError("Type a name for the category")
+        if len(name) > 30:
+            raise ValueError("Keep the name under 30 characters")
+        return name
 
     def remove_category(self, category_id: int) -> None:
         """Take a category off the list. Past expenses keep it; adding the name again restores it."""

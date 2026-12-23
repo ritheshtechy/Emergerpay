@@ -28,15 +28,15 @@ def test_happy_path_categorize(svc, db):
     p = db.get_payment(intent.payment.id)
     assert p.status is S.PAID_UNVERIFIED and p.upi_txn_id == "AXI123" and p.resolved_at
     sug = svc.suggest_categories(p.id)
-    assert sug.suggested.name == "Food & Dining" and sug.reason == "Based on merchant type"
+    assert sug.suggested.name == "Food" and sug.reason == "Based on merchant type"
     assert len(sug.chips) == 4 and sug.suggested in sug.chips
     svc.categorize(p.id, sug.suggested.id, tags=["office"])
-    assert db.get_payment(p.id).category_name == "Food & Dining"
+    assert db.get_payment(p.id).category_name == "Food"
     # Next time, same payee suggestion wins over MCC
     groceries = db.find_category("Groceries")
     svc.categorize(p.id, groceries.id)
     intent2, _ = pay(svc, amount="15")
-    assert svc.suggest_categories(intent2.payment.id).suggested.name == "Groceries"
+    assert svc.suggest_categories(intent2.payment.id).suggested.name == "Grocery"
 
 
 def test_fixed_amount_locked(svc):

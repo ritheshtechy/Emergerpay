@@ -7,9 +7,7 @@ from typing import Callable
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.stacklayout import StackLayout
 from kivy.utils import escape_markup as esc
-from kivy.utils import get_color_from_hex
 
 from ..core.upi import format_inr
 from . import theme as T
@@ -58,19 +56,9 @@ class CategorySheet(BottomSheet):
             b.add_widget(muted(f"Suggested: [b]{esc(self.sug.suggested.name)}[/b] · {self.sug.reason}"))
         b.add_widget(muted("Tap a category to save."))
 
-        cats = self.sug.chips + (self.sug.more if self.show_more else [])
-        stack = StackLayout(size_hint_y=None, spacing=dp(8))
-        stack.bind(minimum_height=stack.setter("height"))
-        for c in cats:
-            chip = Chip(text=c.name, value=c.id, accent=get_color_from_hex(c.color),
-                        state="down" if c.id == selected else "normal")
-            chip.bind(on_release=lambda ch: self.save(ch.value))
-            stack.add_widget(chip)
-        if not self.show_more and self.sug.more:
-            more = Chip(text=_("More") + " ...", accent=T.MUTED)
-            more.bind(on_release=lambda *_: self._more())
-            stack.add_widget(more)
-        b.add_widget(stack)
+        from .category_ui import category_picker
+
+        b.add_widget(category_picker(selected, self.save))
         b.add_widget(self.note)
         b.add_widget(self.tags)
         kind = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))

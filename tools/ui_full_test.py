@@ -601,7 +601,7 @@ def _():
 def _():
     assert payment_count() == 1
     p = app.db.list_payments()[0]
-    assert str(p.amount) == "75.00" and p.payee_name == "Juice Point" and p.category_name == "Food & Dining"
+    assert str(p.amount) == "75.00" and p.payee_name == "Juice Point" and p.category_name == "Food"
     screen_is("home")
     expect_text("Juice Point")
 
@@ -778,6 +778,8 @@ def _():
     expect_text("Edit expense")
     type_into("0.00", "260")
     type_into("Shop or person", "Raju Tea Stall")
+    tap("More")                       # Transport is not in the top six: it's under More
+    sheet("MoreSheet")
     tap("Transport")
     tap("Save")
 
@@ -860,7 +862,7 @@ def _():
 @step("cash saved with category and reason", 0.8)
 def _():
     type_into("What was it for?", "Tea and snacks")
-    tap("Food & Dining")
+    tap("Food")
     tap("Save")
 
 
@@ -874,39 +876,34 @@ def _():
     shot("08_home")
 
 
-# --------------------------------------------------------- category edit
-@step("receipt sheet: + New category", 0.6)
+# --------------------------------------------------------- category picker
+@step("receipt sheet: top six with pictures, More and New", 0.6)
 def _():
     app.open_import()
 
 
-@step("new category added and picked", 0.4)
+@step("the six on top, in order", 0.4)
 def _():
-    tap("+ New")
-    type_into("New category name", "Plants")
-    tap("Add")
-    r = receipt()
-    assert r.selected == app.db.find_category("Plants").id
+    from emergerpay.ui.kit import CatTile
+
+    tiles = [plain(t.label) for t in receipt().walk() if isinstance(t, CatTile)]
+    assert tiles[:8] == ["Grocery", "Fuel", "Food", "Snacks", "Medicine", "P2P", "More", "New"], tiles
 
 
-@step("Edit: remove categories (past expenses keep theirs)")
+@step("New -> name, picture, colour -> added and picked", 0.5)
 def _():
-    tap("Edit")
-    expect_text("remove the ones you don't use")
-    shot("09_category_edit")
-    tap_remove("Plants")
-    tap_remove("Rent")
-    names = [c.name for c in app.db.list_categories()]
-    assert "Plants" not in names and "Rent" not in names
-    tap("Done")
+    tap("New")
+    sheet("CategoryEditor")
+    expect_text("Picture")
+    type_into("e.g. Tea, Petrol, Rent", "Plants")
+    tap("Add category")
 
 
-@step("adding a removed name again restores it")
+@step("Plants is picked and shown on the More tile", 0.4)
 def _():
-    tap("+ New")
-    type_into("New category name", "Rent")
-    tap("Add")
-    assert "Rent" in [c.name for c in app.db.list_categories()]
+    plants = app.db.find_category("Plants")
+    assert plants and receipt().selected == plants.id
+    expect_text("Plants")
     tap("Cancel")
 
 
@@ -930,7 +927,7 @@ def _():
 
     s = [m for m in modals() if isinstance(m, CategorySheet)]
     assert s, "category sheet didn't open"
-    tap("Groceries")
+    tap("Grocery")
     tap("Save", partial=True) if find("Save", partial=True) else None
     close_modals()
     assert not app.svc.uncategorized()
@@ -1119,17 +1116,60 @@ def _():
     tap("Categories")
 
 
-@step("categories page: add, move, remove, restore, business", 0.6)
+@step("categories page: top six, More, new, star, edit, delete, restore", 0.6)
 def _():
     screen_is("categories")
-    type_into("New category", "Pets")
-    tap("Add")
-    tap("Down")
-    tap("Up")
-    tap("Remove")
+    expect_text("Show first")
+    expect_text("More")
+    tap("+  New category")
+    sheet("CategoryEditor")
+    type_into("e.g. Tea, Petrol, Rent", "Pets")
+    tap("Add category")
+
+
+@step("Pets added under More; star moves it to the top list", 0.5)
+def _():
+    from emergerpay.ui.kit import IconButton
+
+    names = [c.name for c in app.db.list_categories()]
+    assert names.index("Pets") >= 6, names
+    stars = [w for w in app.sm.current_screen.walk() if isinstance(w, IconButton) and w.name == "star"]
+    stars[-1].dispatch("on_release")          # Pets is the last row of More
+    top = [c.name for c in app.db.top_categories()]
+    assert top[-1] == "Pets" and len(top) == 6, top
+
+
+@step("arrows reorder the top list", 0.5)
+def _():
+    before = [c.name for c in app.db.top_categories()]
+    tap_icon("down", 0)                        # Grocery down one
+    after = [c.name for c in app.db.top_categories()]
+    assert after[:2] == [before[1], before[0]], (before, after)
+    tap_icon("up", 1)                          # row 2 (Grocery now) up: back again
+    assert [c.name for c in app.db.top_categories()] == before
+
+
+@step("tap a category -> edit -> delete, then restore", 0.5)
+def _():
+    tap("Pets")
+    sheet("CategoryEditor")
+    tap("Delete category")
+
+
+@step("delete confirmed", 0.8)
+def _():
+    find("Delete", cls="AppButton").dispatch("on_release")
+    assert "Pets" not in [c.name for c in app.db.list_categories()]
+
+
+@step("dialogs closed; Restore brings it back", 0.6)
+def _():
+    expect_text("Deleted")
     tap("Restore")
-    tap("Personal")
+    assert "Pets" in [c.name for c in app.db.list_categories()]
+    assert not modals(), modals()
     back()
+    screen_is("prefs_page")
 
 
 @step("language", 0.6)

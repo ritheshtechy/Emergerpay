@@ -87,9 +87,6 @@ class ReceiptSheet(_SheetBase):
         self.shared_text = shared_text or ""
         self.edit_id = edit_id
         self.reading = False
-        self.show_more = False
-        self.editing_cats = False
-        self.adding_cat = False
         self.show_raw = False
         self._first = None
         self.selected = None
@@ -114,7 +111,6 @@ class ReceiptSheet(_SheetBase):
         self.when_box, self.when = K.soft_input("e.g. 18 Dec 2026, 8:29 PM", caption="Date & time")
         self.note_box, self.note = K.soft_input(_("Add a note (optional)") if not self.cash else "What was it for?",
                                                 note, max_len=50)
-        self.new_box, self.new_cat = K.soft_input(_("New category name"), max_len=30)
         if when:
             self.when.text = _fmt_when(when)
         if edit_id is None:
@@ -192,7 +188,6 @@ class ReceiptSheet(_SheetBase):
     # -------------------------------------------------------------- render
     def render(self):
         from .screens import detached
-        from .sheets import category_tiles
 
         d = self.data
         b = self.box
@@ -252,7 +247,7 @@ class ReceiptSheet(_SheetBase):
             b.add_widget(raw)
             if self.show_raw:
                 b.add_widget(K.label(esc(d.raw_text.strip()[:1500]), size=sp(12), color=T.INK2))
-        self._render_categories(b, category_tiles)
+        self._render_categories(b)
         b.add_widget(detached(self.note_box))
         cancel = secondary(text=_("Cancel"))
         cancel.bind(on_release=lambda *_: self.dismiss())
@@ -260,58 +255,11 @@ class ReceiptSheet(_SheetBase):
         ok.bind(on_release=lambda *_: self.confirm())
         self.footer(cancel, ok)
 
-    def _render_categories(self, b, category_tiles):
-        head = BoxLayout(size_hint_y=None, height=dp(26))
-        head.add_widget(K.label("[b]Category[/b]", size=sp(13.5)))
-        edit = K.LinkLabel(text="[b]Done[/b]" if self.editing_cats else "[b]Edit[/b]", markup=True,
-                           color=T.EMERALD, font_size=sp(13), size_hint_x=None, width=dp(50))
-        edit.bind(on_release=lambda *_: self._toggle_edit())
-        head.add_widget(edit)
-        b.add_widget(head)
-        cats = self._ordered()
-        if self.editing_cats:
-            b.add_widget(K.label("Add your own, or remove the ones you don't use. Past expenses keep their "
-                                 "category.", size=sp(12), color=T.INK2))
-            b.add_widget(self._add_row())
-            rows = []
-            for c in cats:
-                icon_name, colour, short = T.cat_style(c)
-                rm = AppButton(text="Remove", bg=(0, 0, 0, 0), fg=T.DANGER, font_size=sp(13), height=dp(36),
-                               size_hint=(None, None), width=dp(86))
-                rm.bind(on_release=lambda _b, cat=c: self._remove_cat(cat))
-                r = K.SettingRow(icon_name, c.name, chevron=False, right=rm, tile_colour=colour)
-                rows.append(r)
-            b.add_widget(K.list_card(rows))
-            return
-        top = cats[:6]
-        if self.selected is not None and all(c.id != self.selected for c in top):
-            chosen = [c for c in cats if c.id == self.selected]
-            top = chosen + top[:5]
-        shown = cats if self.show_more else top
-        extra = []
-        if not self.show_more and len(cats) > len(top):
-            extra.append(("dots", _("More"), (0.42, 0.45, 0.50, 1), self._more))
-        extra.append(("plus", "+ New", T.EMERALD, self._start_add))
-        b.add_widget(category_tiles(self.selected, self._pick, shown, extra))
-        if self.adding_cat:
-            b.add_widget(self._add_row())
+    def _render_categories(self, b):
+        from .category_ui import category_picker
 
-    def _add_row(self):
-        from .screens import detached
-
-        row = BoxLayout(size_hint_y=None, height=self.new_box.height, spacing=dp(8))
-        row.add_widget(detached(self.new_box))
-        add = AppButton(text="Add", size_hint=(None, None), width=dp(76), height=self.new_box.height)
-        add.bind(on_release=lambda *_: self._add_cat())
-        hold = AnchorLayout(size_hint_x=None, width=dp(76))
-        hold.add_widget(add)
-        row.add_widget(hold)
-        return row
-
-    def _ordered(self):
-        a = app()
-        usage = a.db.category_usage()
-        return sorted(a.db.list_categories(), key=lambda c: (-usage.get(c.id, 0), c.sort_order))
+        b.add_widget(K.label("[b]Category[/b]", size=sp(13.5)))
+        b.add_widget(category_picker(self.selected, self._pick))
 
     # ------------------------------------------------------------- actions
     def _pick(self, cid):
@@ -324,42 +272,6 @@ class ReceiptSheet(_SheetBase):
     def _toggle_raw(self):
         self.show_raw = not self.show_raw
         self.render()
-
-    def _more(self):
-        self.show_more = True
-        self.render()
-
-    def _start_add(self):
-        self.adding_cat = True
-        self.render()
-
-    def _toggle_edit(self):
-        self.editing_cats = not self.editing_cats
-        self.adding_cat = False
-        self.render()
-
-    def _add_cat(self):
-        try:
-            cat = app().svc.add_category(self.new_cat.text)
-        except ValueError as e:
-            toast(str(e))
-            return
-        self.new_cat.text = ""
-        self.selected = cat.id
-        self.editing_cats = self.adding_cat = False
-        self.render()
-        toast(f"Added '{cat.name}'")
-
-    def _remove_cat(self, cat):
-        try:
-            app().svc.remove_category(cat.id)
-        except ValueError as e:
-            toast(str(e))
-            return
-        if self.selected == cat.id:
-            self.selected = None
-        self.render()
-        toast(f"Removed '{cat.name}'")
 
     def _read_when(self):
         """(datetime or None, ok). Empty = keep what was read / now."""

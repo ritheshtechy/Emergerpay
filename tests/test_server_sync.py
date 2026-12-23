@@ -62,7 +62,7 @@ def test_sync_roundtrip_and_restore(server, svc, db):
     fresh = Storage(":memory:")
     assert sync_now(fresh, client)["restored"] == 2
     restored = fresh.get_payment_by_ref(i1.payment.tr_ref)
-    assert restored.category_name == "Groceries" and str(restored.amount) == "42.00"
+    assert restored.category_name == "Grocery" and str(restored.amount) == "42.00"
     assert fresh.get_expense(restored.id).tags == ["weekly"]
 
 
