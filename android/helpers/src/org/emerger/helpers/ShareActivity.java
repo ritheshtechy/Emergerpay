@@ -64,7 +64,28 @@ public class ShareActivity extends Activity {
     private static class TooBig extends Exception {
     }
 
+    /**
+     * Only content:// links served by another app. A file:// link, or a link to one of EMerger's
+     * own providers, could make EMerger copy its own private files (its database, its profile
+     * key) as if they were a receipt: refused.
+     */
+    private boolean foreignContent(Uri uri) {
+        if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) return false;
+        String authority = uri.getAuthority();
+        if (authority == null || authority.isEmpty()) return false;
+        String own = getPackageName();
+        if (authority.startsWith(own + ".")) return false;
+        try {
+            android.content.pm.ProviderInfo info = getPackageManager().resolveContentProvider(authority, 0);
+            if (info != null && own.equals(info.packageName)) return false;
+        } catch (Exception e) {
+            return false;
+        }
+        return true;
+    }
+
     private File copy(Uri uri) throws Exception {
+        if (!foreignContent(uri)) throw new Exception("not another app's file");
         File dir = new File(getCacheDir(), "shared");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("no cache dir");
         File[] old = dir.listFiles();

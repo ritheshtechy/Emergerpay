@@ -68,7 +68,10 @@ create or replace view public.ad_stats_by_user with (security_invoker = true) as
          coalesce(sum(a.banner_clicks), 0) as banner_clicks,
          coalesce(sum(a.popup_views), 0)   as popup_views,
          coalesce(sum(a.popup_clicks), 0)  as popup_clicks,
-         max(a.day) filter (where a.banner_clicks > 0 or a.popup_clicks > 0) as last_click_day
+         max(a.day) filter (where a.banner_clicks > 0 or a.popup_clicks > 0) as last_click_day,
+         -- true: taps without matching views, or capped days: probably not a real person
+         coalesce(bool_or(a.banner_clicks > a.banner_views or a.popup_clicks > a.popup_views
+                          or a.banner_clicks >= 50 or a.popup_clicks >= 10), false) as suspicious
   from public.app_users u left join public.app_usage a on a.code = u.code
   group by u.code
   order by last_click_day desc nulls last, coalesce(sum(a.banner_views) + sum(a.popup_views), 0) desc;
@@ -88,6 +91,17 @@ create or replace view public.ad_stats_by_day with (security_invoker = true) as
   order by day desc;
 revoke all on public.ad_stats_by_day from anon, authenticated;
 
+-- 0.0.6: sign-up brake per sender. Keeps only a SHA-256 of the sender's internet address and the
+-- time, for one day, so one sender can't block or use up sign-ups for everyone.
+create table if not exists public.signup_log (
+  ip_hash text not null,
+  at      timestamptz not null default now()
+);
+create index if not exists signup_log_at on public.signup_log (at);
+create index if not exists signup_log_ip on public.signup_log (ip_hash, at);
+alter table public.signup_log enable row level security;
+revoke all on public.signup_log from anon, authenticated;
+
 -- ---------------------------------------------------------------- functions
 create or replace function public._emerger_hash(p_token text) returns text
 language sql immutable set search_path = '' as $$
@@ -103,6 +117,8 @@ returns text language plpgsql security definer set search_path = '' as $$
 declare
   h text;
   c text;
+  ip text;
+  iph text;
   tries int := 0;
 begin
   if p_token is null or length(p_token) < 32 or length(p_token) > 100 then
@@ -113,10 +129,25 @@ begin
   if c is not null then
     return c;
   end if;
-  -- a simple brake on scripted sign-ups
-  if (select count(*) from public.app_users where created_at > now() - interval '1 minute') > 60 then
-    raise exception 'too many sign-ups, try again in a minute';
+  -- Brakes on scripted sign-ups (0.0.6). The app keeps the profile on the phone and quietly
+  -- tries again later, so a real person never sees these.
+  --  * per sender (internet address, as Supabase's gateway reports it): 30 an hour. Generous,
+  --    because many phones on one mobile network or Wi-Fi share an address.
+  --  * everyone together: 3000 a day, so even many senders can't use up the 90,000 codes.
+  ip := coalesce(
+          nullif(btrim(split_part(coalesce(
+            current_setting('request.headers', true)::json->>'cf-connecting-ip',
+            current_setting('request.headers', true)::json->>'x-forwarded-for', ''), ',', 1)), ''),
+          'unknown');
+  iph := public._emerger_hash('ip:' || ip);
+  delete from public.signup_log where at < now() - interval '1 day';
+  if (select count(*) from public.signup_log where ip_hash = iph and at > now() - interval '1 hour') >= 30 then
+    raise exception 'too many sign-ups from this network, try again later';
   end if;
+  if (select count(*) from public.signup_log) >= 3000 then
+    raise exception 'too many sign-ups today, try again later';
+  end if;
+  insert into public.signup_log (ip_hash) values (iph);
   c := case when p_code ~ '^[1-9][0-9]{4}$' then p_code end;
   while c is null or exists (select 1 from public.app_users where code = c) loop
     tries := tries + 1;
@@ -151,6 +182,8 @@ begin
   return true;
 end $$;
 
+-- Ad counts are capped per day at what a real person can reach (0.0.6): banner shown 500,
+-- popup shown 5 (it opens once a day), banner tapped 50, popup tapped 10. More is never real.
 -- Daily counts: p_days = [{"day":"2026-12-20","opens":3,"entries":2,"banner_views":5,
 --   "popup_views":1,"banner_clicks":0,"popup_clicks":1}, ...] (last 60 days only).
 create or replace function public.report_usage(p_token text, p_days jsonb)
@@ -171,10 +204,10 @@ begin
       values (c, (r->>'day')::date,
               least(greatest(coalesce((r->>'opens')::int, 0), 0), 10000),
               least(greatest(coalesce((r->>'entries')::int, 0), 0), 10000),
-              least(greatest(coalesce((r->>'banner_views')::int, 0), 0), 10000),
-              least(greatest(coalesce((r->>'popup_views')::int, 0), 0), 10000),
-              least(greatest(coalesce((r->>'banner_clicks')::int, 0), 0), 10000),
-              least(greatest(coalesce((r->>'popup_clicks')::int, 0), 0), 10000))
+              least(greatest(coalesce((r->>'banner_views')::int, 0), 0), 500),
+              least(greatest(coalesce((r->>'popup_views')::int, 0), 0), 5),
+              least(greatest(coalesce((r->>'banner_clicks')::int, 0), 0), 50),
+              least(greatest(coalesce((r->>'popup_clicks')::int, 0), 0), 10))
       on conflict (code, day) do update set
         opens = excluded.opens, entries = excluded.entries,
         -- older apps (0.0.4 and before) send no ad counts: keep what a newer app sent
@@ -187,6 +220,24 @@ begin
   end loop;
   return n;
 end $$;
+
+-- For you (SQL Editor), not the app: delete profiles made by scripts, to free their codes:
+--   select public.purge_unused_profiles();
+-- A profile that never sent a single count in 7 days was never opened on a phone (the app sends
+-- its first count right after signing up). If a real one is removed anyway, the app simply signs
+-- up again by itself.
+create or replace function public.purge_unused_profiles(p_days int default 7)
+returns int language plpgsql security definer set search_path = '' as $$
+declare
+  n int;
+begin
+  delete from public.app_users u
+   where u.created_at < now() - make_interval(days => greatest(p_days, 7))
+     and not exists (select 1 from public.app_usage a where a.code = u.code);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke all on function public.purge_unused_profiles(int) from public, anon, authenticated;
 
 -- Delete the person and all their usage counts.
 create or replace function public.delete_profile(p_token text)
