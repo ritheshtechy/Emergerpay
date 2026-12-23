@@ -209,6 +209,8 @@ class EMergerPayApp(App):
         self.refresh_ads()
         self.check_updates()
         self.platform.request_notifications()
+        self.schedule_reminders()          # opened: cancel any waiting 'add your spends' reminder
+        self.setup_update_check()
         if self.platform.is_device_compromised():
             self.compromised_warning = True
             if self.sm.current == "home":
@@ -636,6 +638,7 @@ class EMergerPayApp(App):
     def set_language(self, code: str) -> None:
         self.db.set_setting("language", code)
         set_language(code)
+        self.setup_update_check()          # the update notification follows the language too
         toast("Language changes apply fully after restarting the app")
         self.sm.current_screen.on_pre_enter()      # redraw this page; keep the way back
 
@@ -711,13 +714,14 @@ class EMergerPayApp(App):
 
         self._paused_at = time.time()
         self._share_visit = False          # left the app: the next normal open may show the update notice
-        self.schedule_reminders()
+        self.schedule_reminders(leaving=True)
         return True
 
     def on_resume(self):
         import time
 
         away = time.time() - (self._paused_at or time.time())
+        self.schedule_reminders()          # back in the app: cancel the 'add your spends' reminders
         waiting = getattr(self, "_update_popup", None)
         if waiting is not None:
             Clock.schedule_once(lambda dt: waiting.resumed(), 0.3)   # back from 'allow installs'
@@ -727,17 +731,44 @@ class EMergerPayApp(App):
         self.refresh_ads()
         if self.lock.enabled and away > LOCK_AFTER_SECONDS:
             self.show_lock()      # the daily ad comes after unlock (enter_home)
+        elif self.sm.current == "settings":
+            self.sm.get_screen("settings").refresh()   # back from the phone's notification switch
         elif self.sm.current in ("home",):
             self.sm.get_screen("home").refresh()
             Clock.schedule_once(lambda dt: self.show_start_popups(), 1.5)
         self.check_updates()
 
-    def schedule_reminders(self) -> None:
-        """Hand the current reminders to the OS so they fire while the app is closed."""
+    def schedule_reminders(self, leaving: bool = False) -> None:
+        """Hand the current reminders to the OS so they fire while the app is closed.
+
+        leaving: the person is leaving the app, so also the 'add your spends' reminders (3 hours
+        later, then 8 PM on the next 3 days). Any other call (opening the app) cancels those.
+        """
         try:
-            self.platform.schedule_alarms(next_alarms(self.svc))
+            alarms = list(next_alarms(self.svc))
+            if leaving and self.db.get_setting("reminder_enabled", "1") == "1" \
+                    and not self.needs_onboarding():
+                from ..core.nudges import nudges
+                from .i18n import get_language
+
+                alarms += nudges(self.svc.now(), get_language())
+            self.platform.schedule_alarms(alarms)
         except Exception:  # never let a reminder problem break the app
             log.exception("scheduling reminders failed")
+
+    def setup_update_check(self) -> None:
+        """Android checks for a new version every 12 hours, even with the app closed, and
+        notifies once per version (text in the app's language)."""
+        if self.remote is None:
+            return
+        try:
+            from ..core.nudges import update_text
+            from .i18n import get_language
+
+            title, body = update_text(get_language(), "{version}")
+            self.platform.configure_update_check(self.remote.url, self.remote.key, title, body)
+        except Exception:
+            log.exception("setting up the update check failed")
 
     def on_stop(self):
         self.db.close()

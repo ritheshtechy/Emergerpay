@@ -277,3 +277,11 @@ def test_made_up_share_details_are_ignored(plat, tmp_path):
     shared.putExtra("org.emerger.SHARED_ERROR", "Your account is blocked. Call 98xxxxxx now.")
     plat.activity.setIntent(shared)
     assert plat.take_shared().error == "Couldn't open the shared file."
+
+
+def test_background_update_check_is_configured(plat):
+    rem = plat.J("org.emerger.helpers.Reminders")
+    rem.log.clear()
+    plat.configure_update_check("https://abcd.supabase.co", "sb_publishable_x", "EMerger {version} is ready", "Tap")
+    assert list(rem.log) == ["update:https://abcd.supabase.co:EMerger {version} is ready"]
+    assert plat.notifications_enabled() in (True, False, None)     # never raises

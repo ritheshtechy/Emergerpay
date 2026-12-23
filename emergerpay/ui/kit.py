@@ -796,10 +796,19 @@ class BarColumn(ButtonBehavior, Widget):
         self.add_widget(self._val)
         self.bind(pos=self._draw, size=self._draw)
 
+    def collide_point(self, x, y):
+        """Only the bar itself (and its day label) answers a touch, not the empty space above it.
+        Very short bars (a ₹0 day) keep a finger-sized target."""
+        if not (self.x - dp(2) <= x <= self.right + dp(2)):
+            return False
+        bar_top = self.y + dp(18) + dp(5) + getattr(self, "_bar_h", dp(4))
+        return self.y <= y <= max(bar_top + dp(6), self.y + dp(18) + dp(5) + dp(26))
+
     def _draw(self, *_):
         lab_h = dp(18)
         area = self.height - lab_h - dp(5)
         h = max(area * self.frac, dp(24) if self.on else dp(4)) if self.frac or self.on else dp(4)
+        self._bar_h = h
         self.canvas.before.clear()
         with self.canvas.before:
             Color(rgba=(1, 1, 1, 1) if self.on else (1, 1, 1, 0.12 if self.dim else 0.28))

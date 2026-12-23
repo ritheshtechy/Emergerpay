@@ -25,12 +25,35 @@ public class Reminders extends BroadcastReceiver {
     static final String CHANNEL = "reminders";
     static final String PREFS = "emp_reminders";
     static final String ACTION_FIRE = "org.emerger.helpers.REMINDER";
+    // Background "is there a new version?" check (0.0.6): every 12 hours, even with the app closed.
+    static final String ACTION_UPDATE_CHECK = "org.emerger.helpers.UPDATE_CHECK";
+    static final String UPDATE_PREFS = "emp_update_check";
+    static final long UPDATE_EVERY = 12L * 3600 * 1000;
+    static final int UPDATE_NOTIFICATION_ID = 20;
+    static final int UPDATE_ALARM_ID = 900000;
 
     @Override
     public void onReceive(Context ctx, Intent intent) {
         String action = intent.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             reschedule(ctx);
+            armUpdateCheck(ctx, System.currentTimeMillis() + 15 * 60_000L);
+            return;
+        }
+        if (ACTION_UPDATE_CHECK.equals(action)) {
+            final PendingResult done = goAsync();
+            final Context app = ctx.getApplicationContext();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        checkForUpdate(app);
+                    } finally {
+                        armUpdateCheck(app, System.currentTimeMillis() + UPDATE_EVERY);
+                        done.finish();
+                    }
+                }
+            }).start();
             return;
         }
         int id = intent.getIntExtra("id", 0);
@@ -117,6 +140,75 @@ public class Reminders extends BroadcastReceiver {
 
     static void forget(Context ctx, int id) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(String.valueOf(id)).apply();
+    }
+
+    // ------------------------------------------------------------ update check
+    /** Python (on each app start) stores where to look and the notification text, in the app's language. */
+    public static void configureUpdateCheck(Context ctx, String url, String key, String titleTemplate, String body) {
+        ctx.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE).edit()
+                .putString("url", url).putString("key", key)
+                .putString("title", titleTemplate).putString("body", body).apply();
+        armUpdateCheck(ctx, System.currentTimeMillis() + UPDATE_EVERY);
+    }
+
+    static void armUpdateCheck(Context ctx, long atMillis) {
+        SharedPreferences p = ctx.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE);
+        if (p.getString("url", "").isEmpty()) return;
+        Intent i = new Intent(ctx, Reminders.class).setAction(ACTION_UPDATE_CHECK);
+        PendingIntent pi = PendingIntent.getBroadcast(ctx, UPDATE_ALARM_ID, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi);
+    }
+
+    /** Newer than the installed version? "0.0.10" > "0.0.9". */
+    static boolean newer(String latest, String current) {
+        String[] a = latest.split("\\."), b = current.split("\\.");
+        for (int k = 0; k < Math.max(a.length, b.length); k++) {
+            int x = k < a.length ? Integer.parseInt(a[k].replaceAll("[^0-9]", "0")) : 0;
+            int y = k < b.length ? Integer.parseInt(b[k].replaceAll("[^0-9]", "0")) : 0;
+            if (x != y) return x > y;
+        }
+        return false;
+    }
+
+    static void checkForUpdate(Context ctx) {
+        SharedPreferences p = ctx.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE);
+        String base = p.getString("url", "");
+        if (!base.startsWith("https://")) return;
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(
+                    base + "/rest/v1/app_release?select=latest_version").openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setInstanceFollowRedirects(false);
+            String key = p.getString("key", "");
+            c.setRequestProperty("apikey", key);
+            if (key.split("\\.").length == 3) c.setRequestProperty("Authorization", "Bearer " + key);
+            c.setRequestProperty("Accept", "application/json");
+            if (c.getResponseCode() != 200) return;
+            StringBuilder sb = new StringBuilder();
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(c.getInputStream(), "UTF-8"))) {
+                String line;
+                while ((line = r.readLine()) != null && sb.length() < 10_000) sb.append(line);
+            }
+            JSONArray rows = new JSONArray(sb.toString());
+            if (rows.length() == 0) return;
+            String latest = rows.getJSONObject(0).optString("latest_version", "");
+            if (!latest.matches("\\d+\\.\\d+\\.\\d+")) return;
+            String current = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+            if (current == null || !newer(latest, current)) return;
+            if (latest.equals(p.getString("notified", ""))) return;          // once per version
+            String title = p.getString("title", "EMerger {version} is ready").replace("{version}", latest);
+            notifyNow(ctx, UPDATE_NOTIFICATION_ID, title, p.getString("body", "Tap to update."));
+            p.edit().putString("notified", latest).apply();
+        } catch (Exception ignored) {
+            // offline or Supabase unreachable: try again next time
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     static void reschedule(Context ctx) {
