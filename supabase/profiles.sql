@@ -91,17 +91,6 @@ create or replace view public.ad_stats_by_day with (security_invoker = true) as
   order by day desc;
 revoke all on public.ad_stats_by_day from anon, authenticated;
 
--- 0.0.6: sign-up brake per sender. Keeps only a SHA-256 of the sender's internet address and the
--- time, for one day, so one sender can't block or use up sign-ups for everyone.
-create table if not exists public.signup_log (
-  ip_hash text not null,
-  at      timestamptz not null default now()
-);
-create index if not exists signup_log_at on public.signup_log (at);
-create index if not exists signup_log_ip on public.signup_log (ip_hash, at);
-alter table public.signup_log enable row level security;
-revoke all on public.signup_log from anon, authenticated;
-
 -- ---------------------------------------------------------------- functions
 create or replace function public._emerger_hash(p_token text) returns text
 language sql immutable set search_path = '' as $$
@@ -117,8 +106,6 @@ returns text language plpgsql security definer set search_path = '' as $$
 declare
   h text;
   c text;
-  ip text;
-  iph text;
   tries int := 0;
 begin
   if p_token is null or length(p_token) < 32 or length(p_token) > 100 then
@@ -129,25 +116,10 @@ begin
   if c is not null then
     return c;
   end if;
-  -- Brakes on scripted sign-ups (0.0.6). The app keeps the profile on the phone and quietly
-  -- tries again later, so a real person never sees these.
-  --  * per sender (internet address, as Supabase's gateway reports it): 30 an hour. Generous,
-  --    because many phones on one mobile network or Wi-Fi share an address.
-  --  * everyone together: 10,000 a day, so even many senders need 9+ days to use up the 90,000 codes.
-  ip := coalesce(
-          nullif(btrim(split_part(coalesce(
-            current_setting('request.headers', true)::json->>'cf-connecting-ip',
-            current_setting('request.headers', true)::json->>'x-forwarded-for', ''), ',', 1)), ''),
-          'unknown');
-  iph := public._emerger_hash('ip:' || ip);
-  delete from public.signup_log where at < now() - interval '1 day';
-  if (select count(*) from public.signup_log where ip_hash = iph and at > now() - interval '1 hour') >= 30 then
-    raise exception 'too many sign-ups from this network, try again later';
+  -- a simple brake on scripted sign-ups
+  if (select count(*) from public.app_users where created_at > now() - interval '1 minute') > 60 then
+    raise exception 'too many sign-ups, try again in a minute';
   end if;
-  if (select count(*) from public.signup_log) >= 10000 then
-    raise exception 'too many sign-ups today, try again later';
-  end if;
-  insert into public.signup_log (ip_hash) values (iph);
   c := case when p_code ~ '^[1-9][0-9]{4}$' then p_code end;
   while c is null or exists (select 1 from public.app_users where code = c) loop
     tries := tries + 1;

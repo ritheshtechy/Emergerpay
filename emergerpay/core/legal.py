@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .. import config
 
-LAST_UPDATED = "24 December 2026"
+LAST_UPDATED = "23 December 2026"
 
 
 def _contact() -> str:
@@ -63,9 +63,6 @@ def privacy() -> list[tuple[str, list[str]]]:
             "• Ad counts: to know how many people see and tap the ads, which keep EMerger free. We report "
             "only totals to the advertiser, never your name, email or code.",
             "• User code: to identify your profile without a login or password.",
-            "• To stop abuse: when a profile is created, our server keeps a one-way scrambled form (a "
-            "hash) of the internet address it came from for one day, to limit scripted sign-ups. It is "
-            "not linked to your profile and is deleted after a day.",
             "We do not sell or rent your data, we do not use it to choose which ads you see, and we do not send marketing "
             "emails about other products.",
         ]),

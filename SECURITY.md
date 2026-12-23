@@ -102,10 +102,8 @@ The backend in `emergerpay/server/` (OTP login and cloud backup) **isn't used by
 ## Security review, 0.0.6 (December 2026)
 
 Fixed:
-- **Sign-up flooding** (`supabase/profiles.sql`): `register_user` allows 30 sign-ups an hour
-  per sender (a hash of the internet address, kept one day in `signup_log`) and 10,000 a day in
-  total. One sender can no longer block sign-ups for everyone or use up the 90,000 codes.
-  `select public.purge_unused_profiles();` (owner only) deletes profiles that never sent a count.
+- **Profiles made by scripts:** `select public.purge_unused_profiles();` (owner only) deletes
+  profiles that never sent a single count, to free their codes.
 - **Fake ad numbers:** daily counts are capped at what a person can reach (banner 500 views /
   50 taps, popup 5 views / 10 taps); `ad_stats_by_user.suspicious` marks odd profiles.
 - **CSV formula injection:** cells starting with `= + - @` (or tab / CR, or full-width forms)
@@ -116,6 +114,9 @@ Fixed:
   (written by `ShareActivity`) and shows only EMerger's own error messages.
 
 Still open:
+- **Sign-up limit (kept as in 0.0.5, by choice):** one shared limit of 60 sign-ups a minute.
+  Someone with a script could keep it full (blocking new sign-ups) or use up the 90,000 codes.
+  Real users keep working meanwhile; their profile reaches Supabase later.
 - **Old picture and TLS libraries** in the build (python-for-android defaults: libpng 1.6.37,
   libjpeg-turbo 2.0.1, OpenSSL 3.3.1). Plan: pin current versions, rebuild, retest.
 - **Emails aren't verified;** anyone can sign up with someone else's address.
