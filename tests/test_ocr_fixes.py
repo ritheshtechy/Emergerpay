@@ -192,3 +192,63 @@ def test_good_receipt_has_no_notes():
 def test_reference_numbers_are_not_read_as_times():
     dt, ok = parse_when_checked("UPI transaction ID 634598712004\n18 Dec 2026, 8:29 pm")
     assert ok and (dt.hour, dt.minute) == (20, 29)
+
+
+# ------------------------------------------- the picture decides: ₹ or a digit (0.0.4)
+def _drawn_receipt(tmp_path, amount_text, dark, include_rupee_in_box=True):
+    """A receipt screenshot with a big amount; returns (path, box as fractions)."""
+    from pathlib import Path as P
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    font = ImageFont.truetype(str(P(__file__).resolve().parents[1] /
+                                  "emergerpay/assets/fonts/EMergerSans-Bold.ttf"), 96)
+    bg, fg = ((20, 20, 22), (240, 240, 240)) if dark else ((255, 255, 255), (25, 25, 25))
+    im = Image.new("RGB", (720, 1400), bg)
+    d = ImageDraw.Draw(im)
+    d.text((120, 400), amount_text, font=font, fill=fg)
+    left, top, right, bottom = d.textbbox((120, 400), amount_text, font=font)
+    if not include_rupee_in_box:
+        left += d.textlength("₹", font=font)
+    path = tmp_path / ("dark.png" if dark else "light.png")
+    im.save(path)
+    W, H = im.size
+    return str(path), f"{left / W:.4f},{top / H:.4f},{right / W:.4f},{bottom / H:.4f}"
+
+
+def test_phonepe_dark_52_read_as_752_settled_by_the_picture(tmp_path):
+    path, box = _drawn_receipt(tmp_path, "₹52", dark=True)
+    layout = f"40\tTransaction Successful\n96\t752\t{box}\n30\tGOPAL MALIGAI"
+    r = parse_receipt(PHONEPE_DARK.format(a="752", b="752"), layout, now=datetime(2026, 12, 20, 12, 0),
+                      image_path=path)
+    assert r.amount == D("52") and not r.amount_unsure                  # no question asked
+    assert not any("read as a" in n for n in r.notes)
+
+
+def test_gpay_72_with_the_rupee_dropped_stays_72(tmp_path):
+    for in_box in (False, True):
+        path, box = _drawn_receipt(tmp_path, "₹72", dark=False, include_rupee_in_box=in_box)
+        layout = f"30\tGoogle Pay\n96\t72\t{box}\n28\tTo Gopal Maligai"
+        r = parse_receipt("Google Pay\n72\nCompleted\n23 Dec 2026, 7:34 am\nTo: Gopal Maligai",
+                          layout, now=datetime(2026, 12, 23, 12, 0), image_path=path)
+        assert r.amount == D("72") and not r.amount_unsure, (in_box, r.amount, r.notes)
+
+
+def test_without_a_clear_picture_it_still_asks(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "blank.png"
+    Image.new("RGB", (720, 1400), (250, 250, 250)).save(path)
+    layout = "96\t752\t0.1,0.3,0.6,0.4"
+    r = parse_receipt(PHONEPE_DARK.format(a="752", b="752"), layout, now=datetime(2026, 12, 20, 12, 0),
+                      image_path=str(path))
+    assert r.amount_unsure and {r.amount, r.candidates[0]} == {D("52"), D("752")}
+
+
+def test_layout_rows_old_and_new_format():
+    from emergerpay.core.receipt import layout_rows
+
+    rows = layout_rows("96\t752\t0.1,0.2,0.5,0.3\n40\tPaid to\nbad row\n30\tA\tB")
+    assert rows[0] == (96, "752", (0.1, 0.2, 0.5, 0.3))
+    assert rows[1] == (40, "Paid to", None)
+    assert rows[2] == (30, "A\tB", None)

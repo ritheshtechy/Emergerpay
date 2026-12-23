@@ -162,7 +162,7 @@ class ReceiptSheet(_SheetBase):
             layout = first[1] if first[3] else "\n".join(t for t in (first[1], layout) if t)
         self.reading = False
         text = "\n".join(t for t in (self.shared_text, ocr_text) if t)
-        data = parse_receipt(text, layout)
+        data = parse_receipt(text, layout, image_path=self.image_path)
         if error and not data.usable:
             # Keep the reason so the user can send it (About > Error log).
             a.crash_guard.record(f"Reading the receipt screenshot failed: {error}")
