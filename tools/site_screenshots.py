@@ -28,16 +28,20 @@ from PIL import Image  # noqa: E402
 
 from emergerpay.ui.app import EMergerPayApp  # noqa: E402
 
+from emergerpay.ui import screens as _screens  # noqa: E402
+
+_screens.BaseScreen.ads = False            # website pictures: no ad banner (the app keeps its ads)
 app = EMergerPayApp()
 app.show_daily_ad = lambda: False          # no ad popup over the screenshots
 
 SAMPLE = [  # (days ago, amount, payee, UPI ID, category, app, note)
-    (0, "250", "Raju Tea Stall", "teastall@okaxis", "Food & Dining", "Google Pay", ""),
+    (0, "250", "Raju Tea Stall", "teastall@okaxis", "Snacks", "Google Pay", ""),
     (0, "120", "Metro Auto", "metroauto@ybl", "Transport", "PhonePe", ""),
-    (1, "1480", "Fresh Mart", "freshmart@paytm", "Groceries", "Paytm", "Weekly groceries"),
+    (1, "1480", "Fresh Mart", "freshmart@paytm", "Grocery", "Paytm", "Weekly groceries"),
     (2, "649", "City Broadband", "citynet@okicici", "Bills & Utilities", "Google Pay", "Internet"),
     (3, "899", "Style Bazaar", "stylebazaar@ybl", "Shopping", "PhonePe", ""),
-    (4, "320", "Apollo Pharmacy", "apollo@okhdfcbank", "Health", "Google Pay", ""),
+    (4, "320", "Apollo Pharmacy", "apollo@okhdfcbank", "Medicine", "Google Pay", ""),
+    (5, "500", "Arun Kumar", "arun.k@oksbi", "P2P", "PhonePe", "Dinner split"),
     (6, "2100", "Indian Oil", "iocl@okaxis", "Fuel", "Paytm", ""),
     (8, "450", "PVR Cinemas", "pvr@icici", "Entertainment", "Google Pay", "Movie"),
 ]
@@ -54,11 +58,11 @@ def seed():
         c = db.find_category(cat)
         svc.record_receipt(amount, name, vpa, f"63451234{i:04d}", now - timedelta(days=days, hours=i),
                            c.id if c else None, note=note, app=upi_app)
-    svc.record_cash("60", db.find_category("Food & Dining").id, reason="Tea and snacks")
+    svc.record_cash("60", db.find_category("Food").id, reason="Tea and snacks")
     svc.record_cash("40", db.find_category("Transport").id, reason="Auto fare")
     from emergerpay.core.insights import month_key
 
-    db.set_budget(db.find_category("Food & Dining").id, month_key(now), Decimal("3000"))
+    db.set_budget(db.find_category("Food").id, month_key(now), Decimal("3000"))
 
 
 def clear_toasts():
@@ -99,7 +103,7 @@ def cash_sheet():
     s = CashSheet()
     s.amount = "60"
     s.reason.text = "Tea and snacks"
-    s.selected = app.db.find_category("Food & Dining").id
+    s.selected = app.db.find_category("Food").id
     s.render()
     s.open()
 
