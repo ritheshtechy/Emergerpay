@@ -13,7 +13,7 @@ from kivy.properties import BooleanProperty, ColorProperty, ListProperty, Numeri
 from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.carousel import Carousel
+from kivy.uix.stencilview import StencilView
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
@@ -215,6 +215,16 @@ class Icon(Label):
 
     def on_name(self, *_):
         self.glyph = icon(self.name)
+
+
+LOGO = str(__import__("pathlib").Path(__file__).resolve().parents[1] / "assets" / "logo.png")
+
+
+def logo_mark(size=dp(32)):
+    """The EMerger logo (rounded square), size x size."""
+    from kivy.uix.image import Image
+
+    return Image(source=LOGO, size_hint=(None, None), size=(size, size), fit_mode="contain")
 
 
 class Box(BoxLayout):
@@ -547,28 +557,147 @@ class PageScroll(ScrollView):
             dx, dy = abs(touch.x - touch.ox), abs(touch.y - touch.oy)
             if dx > self.sideways and dx > dy * 1.3:
                 ud["frames"] = Clock.frames - 3          # hand over now, not after the wait
+                # The touch is in our parent's coordinates; _change_touch_mode wants window ones.
+                # (Kivy's own to_local + to_window pair drops the scroll offset: the slides then got
+                # a finger position shifted by how far the page can scroll.)
                 touch.push()
-                touch.apply_transform_2d(self.to_local)
-                touch.apply_transform_2d(self.to_window)
+                parent = self.parent
+                touch.apply_transform_2d(lambda x, y: parent.to_window(x, y, initial=False) if parent
+                                         else (x, y))
                 self._change_touch_mode()
                 touch.pop()
                 return True
         return super().on_scroll_move(touch)
 
 
-class SmoothCarousel(Carousel):
-    """Dashboard carousel: a short swipe is enough and the slide settles quickly."""
+class SwipeDeck(StencilView):
+    """Slides side by side; swipe or call load_next / load_previous / load_slide.
+
+    Replaces Kivy's Carousel, which holds every touch for a moment and then hands a tap
+    to the widgets inside a tenth of a second late, with the wrong position: buttons on
+    a slide (the bar chart, Daily/Weekly/Monthly) then missed most taps. Here a touch goes
+    to the slide's widgets at once; the deck only takes over when the finger clearly
+    slides sideways, and then cancels the press of whatever was under it.
+    """
+
+    index = NumericProperty(0)
+    offset = NumericProperty(0.0)          # px the slides are dragged by
 
     def __init__(self, **kw):
-        kw.setdefault("direction", "right")
-        kw.setdefault("loop", False)
-        kw.setdefault("min_move", 0.1)               # 10% of the width turns the page (Kivy: 20%)
-        kw.setdefault("anim_move_duration", 0.28)
-        kw.setdefault("anim_cancel_duration", 0.2)
-        kw.setdefault("anim_type", "out_cubic")
-        kw.setdefault("scroll_timeout", 300)
-        kw.setdefault("scroll_distance", dp(6))
+        self.min_move = kw.pop("min_move", 0.1)          # share of the width that turns the page
+        self.anim_move_duration = kw.pop("anim_move_duration", 0.28)
+        self.threshold = kw.pop("threshold", dp(8))
+        for k in ("direction", "loop", "anim_cancel_duration", "anim_type", "scroll_timeout", "scroll_distance"):
+            kw.pop(k, None)                              # Carousel options, not needed here
         super().__init__(**kw)
+        self.slides: list = []
+        self._anim = None
+        self.bind(pos=self._layout, size=self._layout, index=self._layout, offset=self._layout)
+
+    # ---------------------------------------------------------------- slides
+    def add_widget(self, widget, *args, **kw):
+        widget.size_hint = (None, None)
+        self.slides.append(widget)
+        super().add_widget(widget)
+        self._layout()
+
+    def replace_slide(self, i: int, widget) -> None:
+        """Swap slide i for a new widget in place (no other slide is rebuilt)."""
+        old = self.slides[i]
+        widget.size_hint = (None, None)
+        self.remove_widget(old)
+        self.slides[i] = widget
+        super().add_widget(widget)
+        self._layout()
+
+    def _layout(self, *_):
+        w = self.width
+        for i, s in enumerate(self.slides):
+            s.size = self.size
+            s.pos = (self.x + (i - self.index) * w + self.offset, self.y)
+
+    # ------------------------------------------------------------ navigation
+    def _go(self, i: int, animate: bool = True) -> None:
+        i = max(0, min(len(self.slides) - 1, int(i)))
+        from kivy.animation import Animation
+
+        if self._anim is not None:
+            self._anim.cancel(self)
+        # keep the slides where they are on screen while index jumps, then glide to 0
+        self.offset += (i - self.index) * self.width
+        self.index = i
+        if not animate or not self.offset:
+            self.offset = 0
+            return
+        self._anim = Animation(offset=0, duration=self.anim_move_duration, t="out_cubic")
+        self._anim.start(self)
+
+    def load_slide(self, slide) -> None:
+        if slide in self.slides:
+            self._go(self.slides.index(slide))
+
+    def load_next(self) -> None:
+        self._go(self.index + 1)
+
+    def load_previous(self) -> None:
+        self._go(self.index - 1)
+
+    # --------------------------------------------------------------- touches
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return False
+        if self._anim is not None:
+            self._anim.cancel(self)
+            self._go(self.index, animate=False)
+        touch.ud[self._key()] = {"dx": 0.0, "dy": 0.0, "mode": "unknown"}
+        touch.grab(self)
+        super().on_touch_down(touch)         # the slide's buttons get the press straight away
+        return True
+
+    def _key(self) -> str:
+        return f"swipedeck.{self.uid}"
+
+    def on_touch_move(self, touch):
+        ud = touch.ud.get(self._key())
+        if touch.grab_current is not self or ud is None:
+            return super().on_touch_move(touch) if ud is None else False
+        ud["dx"] += touch.dx
+        ud["dy"] += touch.dy
+        if ud["mode"] == "unknown" and abs(ud["dx"]) > self.threshold and abs(ud["dx"]) > abs(ud["dy"]):
+            ud["mode"] = "swipe"
+            self._cancel_presses(touch)
+        if ud["mode"] == "swipe":
+            dx = ud["dx"]
+            at_edge = (self.index == 0 and dx > 0) or (self.index == len(self.slides) - 1 and dx < 0)
+            self.offset = dx * (0.3 if at_edge else 1.0)   # a little give at the first / last slide
+            return True
+        return False
+
+    def _cancel_presses(self, touch):
+        """Take the touch away from buttons on the slide: a swipe is not a tap."""
+        for ref in list(touch.grab_list):
+            w = ref()
+            if w is None or w is self:
+                continue
+            touch.ungrab(w)
+            if isinstance(w, ButtonBehavior):
+                w.state = "normal"
+
+    def on_touch_up(self, touch):
+        ud = touch.ud.get(self._key())
+        if touch.grab_current is not self or ud is None:
+            return super().on_touch_up(touch) if ud is None else False
+        touch.ungrab(self)
+        if ud["mode"] == "swipe":
+            dx, w = ud["dx"], max(self.width, 1)
+            step = -1 if dx < -self.min_move * w else (1 if dx > self.min_move * w else 0)
+            self.offset = dx if not ((self.index == 0 and dx > 0) or
+                                     (self.index == len(self.slides) - 1 and dx < 0)) else self.offset
+            self._go(self.index - step)
+        return True
+
+
+SmoothCarousel = SwipeDeck      # older name
 
 
 class SlideArrow(ButtonBehavior, Widget):
@@ -646,7 +775,7 @@ class BarChart(BoxLayout):
             col = BarColumn(index=i, frac=(float(v) / top if top else 0), on=i == selected, text=labels[i],
                             value_text=short_amount(v) if i == selected else "",
                             dim=bool(future and future[i]))
-            col.bind(on_release=lambda c: on_pick(None if c.on else c.index))
+            col.bind(on_release=lambda c: on_pick(c.index))
             self.add_widget(col)
 
 

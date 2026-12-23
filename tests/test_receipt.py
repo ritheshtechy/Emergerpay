@@ -125,7 +125,7 @@ def test_record_receipt_creates_tagged_paid_entry(svc, db):
     r = parse_receipt(PHONEPE)
     p = svc.record_receipt(r.amount, r.payee_name, r.payee_vpa, r.upi_ref, r.when, food.id, note="lunch",
                            app="PhonePe")
-    assert p.status is S.PAID_VERIFIED and p.category_name == "Food & Dining" and p.upi_txn_id == r.upi_ref
+    assert p.status is S.PAID_VERIFIED and p.category_name == "Food" and p.upi_txn_id == r.upi_ref
     assert p.payee_vpa == "Q338515422@ybl" and p.payee_name == "Asma briyani king"
     assert p.initiated_at == datetime(2026, 12, 17, 20, 41) and p.upi_app == "PhonePe"
     # Same payee next time: suggest the category used before.

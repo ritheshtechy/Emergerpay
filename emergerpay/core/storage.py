@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Iterator
 
-from .categories import DEFAULT_CATEGORIES
+from .categories import DEFAULT_CATEGORIES, RENAMED, TOP_COUNT
 from .models import Budget, Category, Expense, Payee, Payment, PaymentStatus, User
 
 SCHEMA_VERSION = 3
@@ -150,6 +150,43 @@ class Storage:
                         " VALUES (?,?,?,?,1,?)",
                         (name, icon, color, i, int(business)),
                     )
+            self._categories_v2(c)
+
+    @staticmethod
+    def _categories_v2(c) -> None:
+        """0.0.4: Grocery, Fuel, Food, Snacks, Medicine, P2P first; Hospital; pictures (icon names).
+
+        Runs once. Renames the old defaults (Groceries, Food & Dining, Health), adds the new ones
+        that are missing (or brings back a removed one), and puts the six on top, in that order,
+        keeping everyone's other categories after them. Past expenses keep their category (ids).
+        """
+        if c.execute("SELECT value FROM meta WHERE key='categories_v2'").fetchone():
+            return
+
+        def find(name):
+            return c.execute("SELECT id, is_hidden FROM category WHERE name=? COLLATE NOCASE", (name,)).fetchone()
+
+        for old, new in RENAMED.items():
+            if find(old) and not find(new):
+                c.execute("UPDATE category SET name=? WHERE name=? COLLATE NOCASE", (new, old))
+        order = []
+        for i, (name, icon, color, business) in enumerate(DEFAULT_CATEGORIES):
+            row = find(name)
+            if row is None:
+                cur = c.execute("INSERT INTO category(name, icon, color, sort_order, is_default, business)"
+                                " VALUES (?,?,?,?,1,?)", (name, icon, color, 1000 + i, int(business)))
+                cid = cur.lastrowid
+            else:
+                cid = row[0]
+                c.execute("UPDATE category SET icon=?, color=? WHERE id=?", (icon, color, cid))
+                if i < TOP_COUNT and row[1]:
+                    c.execute("UPDATE category SET is_hidden=0 WHERE id=?", (cid,))
+            if i < TOP_COUNT:
+                order.append(cid)
+        rest = [r[0] for r in c.execute("SELECT id FROM category ORDER BY sort_order, id") if r[0] not in order]
+        for pos, cid in enumerate(order + rest):
+            c.execute("UPDATE category SET sort_order=? WHERE id=?", (pos, cid))
+        c.execute("INSERT INTO meta VALUES ('categories_v2', '1') ON CONFLICT(key) DO NOTHING")
 
     def close(self) -> None:
         with self._lock:
@@ -281,7 +318,20 @@ class Storage:
 
     def find_category(self, name: str) -> Category | None:
         rows = self._q("SELECT * FROM category WHERE name=? COLLATE NOCASE", (name,))
+        if not rows and name in RENAMED:            # a name from before 0.0.4
+            rows = self._q("SELECT * FROM category WHERE name=? COLLATE NOCASE", (RENAMED[name],))
         return self._category(rows[0]) if rows else None
+
+    def top_categories(self, count: int = TOP_COUNT) -> list[Category]:
+        """The categories shown first when picking one (the first ones in the user's order)."""
+        return self.list_categories()[:count]
+
+    def move_category(self, category_id: int, position: int) -> None:
+        """Put a (visible) category at a position in the order; the others shift."""
+        ids = [c.id for c in self.list_categories() if c.id != category_id]
+        position = max(0, min(len(ids), position))
+        ids.insert(position, category_id)
+        self.reorder_categories(ids)  # type: ignore[arg-type]
 
     def add_category(self, name: str, icon: str = "", color: str = "#0f6b5c", business: bool = False) -> Category:
         name = name.strip()
@@ -474,6 +524,18 @@ class Storage:
     def get_expense(self, payment_id: int) -> Expense | None:
         rows = self._q("SELECT * FROM expense WHERE payment_id=?", (payment_id,))
         return self._expense(rows[0]) if rows else None
+
+    def business_payment_ids(self, ids) -> set[int]:
+        """Which of these payments are marked business (one query instead of one per payment)."""
+        ids = [int(i) for i in ids if i is not None]
+        out: set[int] = set()
+        for k in range(0, len(ids), 500):
+            chunk = ids[k:k + 500]
+            marks = ",".join("?" * len(chunk))
+            out.update(r["payment_id"] for r in self._q(
+                f"SELECT payment_id FROM expense WHERE is_draft=0 AND business_flag=1 AND payment_id IN ({marks})",
+                tuple(chunk)))                                       # nosec B608: placeholders only
+        return out
 
     def save_expense(self, e: Expense) -> Expense:
         e.categorized_at = e.categorized_at or datetime.now()

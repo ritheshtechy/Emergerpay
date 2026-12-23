@@ -227,6 +227,12 @@ def shot(name):
         Window.screenshot(name=os.path.join(SHOTS, f"{name}.png"))
 
 
+def NumPadType():
+    from emergerpay.ui.kit import NumPad
+
+    return NumPad
+
+
 def payment_count():
     return len(app.db.list_payments())
 
@@ -601,7 +607,7 @@ def _():
 def _():
     assert payment_count() == 1
     p = app.db.list_payments()[0]
-    assert str(p.amount) == "75.00" and p.payee_name == "Juice Point" and p.category_name == "Food & Dining"
+    assert str(p.amount) == "75.00" and p.payee_name == "Juice Point" and p.category_name == "Food"
     screen_is("home")
     expect_text("Juice Point")
 
@@ -778,6 +784,8 @@ def _():
     expect_text("Edit expense")
     type_into("0.00", "260")
     type_into("Shop or person", "Raju Tea Stall")
+    tap("More")                       # Transport is not in the top six: it's under More
+    sheet("MoreSheet")
     tap("Transport")
     tap("Save")
 
@@ -860,7 +868,7 @@ def _():
 @step("cash saved with category and reason", 0.8)
 def _():
     type_into("What was it for?", "Tea and snacks")
-    tap("Food & Dining")
+    tap("Food")
     tap("Save")
 
 
@@ -874,39 +882,34 @@ def _():
     shot("08_home")
 
 
-# --------------------------------------------------------- category edit
-@step("receipt sheet: + New category", 0.6)
+# --------------------------------------------------------- category picker
+@step("receipt sheet: top six with pictures, More and New", 0.6)
 def _():
     app.open_import()
 
 
-@step("new category added and picked", 0.4)
+@step("the six on top, in order", 0.4)
 def _():
-    tap("+ New")
-    type_into("New category name", "Plants")
-    tap("Add")
-    r = receipt()
-    assert r.selected == app.db.find_category("Plants").id
+    from emergerpay.ui.kit import CatTile
+
+    tiles = [plain(t.label) for t in receipt().walk() if isinstance(t, CatTile)]
+    assert tiles[:8] == ["Grocery", "Fuel", "Food", "Snacks", "Medicine", "P2P", "More", "New"], tiles
 
 
-@step("Edit: remove categories (past expenses keep theirs)")
+@step("New -> name, picture, colour -> added and picked", 0.5)
 def _():
-    tap("Edit")
-    expect_text("remove the ones you don't use")
-    shot("09_category_edit")
-    tap_remove("Plants")
-    tap_remove("Rent")
-    names = [c.name for c in app.db.list_categories()]
-    assert "Plants" not in names and "Rent" not in names
-    tap("Done")
+    tap("New")
+    sheet("CategoryEditor")
+    expect_text("Picture")
+    type_into("e.g. Tea, Petrol, Rent", "Plants")
+    tap("Add category")
 
 
-@step("adding a removed name again restores it")
+@step("Plants is picked and shown on the More tile", 0.4)
 def _():
-    tap("+ New")
-    type_into("New category name", "Rent")
-    tap("Add")
-    assert "Rent" in [c.name for c in app.db.list_categories()]
+    plants = app.db.find_category("Plants")
+    assert plants and receipt().selected == plants.id
+    expect_text("Plants")
     tap("Cancel")
 
 
@@ -930,7 +933,7 @@ def _():
 
     s = [m for m in modals() if isinstance(m, CategorySheet)]
     assert s, "category sheet didn't open"
-    tap("Groceries")
+    tap("Grocery")
     tap("Save", partial=True) if find("Save", partial=True) else None
     close_modals()
     assert not app.svc.uncategorized()
@@ -1070,7 +1073,60 @@ def _():
     assert app.db.get_setting("secure_screen") == "0"
     tap("Hide in screenshots")
     assert app.db.get_setting("secure_screen") == "1"
-    tap("App lock")
+
+
+@step("fingerprint lock: its own switch, off when the phone can't", 0.5)
+def _():
+    # The test machine has no sensor: the switch says why and does nothing.
+    expect_text("Fingerprint lock")
+    expect_text("no fingerprint sensor")
+    assert not app.lock.biometric
+
+
+@step("fingerprint lock alone (phone confirms): no PIN needed", 0.5)
+def _():
+    app.platform.fingerprint_status = lambda: app.platform.FP_OK
+    app.platform.authenticate_fingerprint = lambda done: done(True)
+    app.sm.current_screen.refresh()
+    tap("Fingerprint lock")
+    assert app.lock.biometric and not app.lock.pin_enabled and app.lock.enabled
+
+
+FINGER = []          # fingerprint prompts shown (the test answers them)
+
+
+@step("locked with fingerprint only: no keypad; fingerprint unlocks", 0.6)
+def _():
+    FINGER.clear()
+    app.platform.authenticate_fingerprint = lambda done: FINGER.append(done)
+    app.show_lock()
+
+
+@step("fingerprint-only lock screen", 0.6)
+def _():
+    screen_is("lock")
+    expect_text("Unlock with fingerprint")
+    assert not any(isinstance(w, NumPadType()) for w in app.sm.current_screen.walk())
+    assert FINGER, "the fingerprint prompt should open by itself"
+    FINGER[-1](False)                            # not recognised: stays locked
+    assert app.locked
+    tap("Unlock with fingerprint")
+    FINGER[-1](True)
+    assert not app.locked
+
+
+@step("fingerprint lock off again (phone confirms)", 0.6)
+def _():
+    app.platform.authenticate_fingerprint = lambda done: done(True)
+    screen_is("security_page")             # unlocking returns to where the user was
+    app.sm.current_screen.refresh()
+
+
+@step("fingerprint switch off", 0.5)
+def _():
+    tap("Fingerprint lock")
+    assert not app.lock.biometric and not app.lock.enabled
+    tap("PIN lock")
 
 
 @step("set PIN (starts with 0), twice", 0.8)
@@ -1087,9 +1143,80 @@ def _():
 
 @step("lock is on, back on Security", 0.6)
 def _():
-    assert app.lock.enabled
+    assert app.lock.enabled and app.lock.pin_enabled and not app.lock.biometric
     screen_is("security_page")
     expect_text("Change PIN")
+
+
+@step("both locks: fingerprint added to the PIN", 0.5)
+def _():
+    tap("Fingerprint lock")
+    assert app.lock.pin_enabled and app.lock.biometric
+
+
+@step("both: lock screen has the keypad and a fingerprint button", 0.6)
+def _():
+    FINGER.clear()
+    app.platform.authenticate_fingerprint = lambda done: FINGER.append(done)
+    app.show_lock()
+
+
+@step("both-locks screen; PIN still works", 0.6)
+def _():
+    screen_is("lock")
+    expect_text("Enter app PIN")
+    expect_text("Use fingerprint")
+    assert FINGER, "fingerprint asked first"
+    FINGER[-1](False)                            # finger not recognised: the PIN still works
+    keypad("0426")
+    assert not app.locked
+
+
+@step("PIN lock off needs the current PIN", 0.6)
+def _():
+    app.platform.authenticate_fingerprint = lambda done: done(True)
+    screen_is("security_page")             # unlocking returns to where the user was
+    app.sm.current_screen.refresh()
+
+
+@step("PIN off: wrong PIN refused", 0.6)
+def _():
+    tap("PIN lock")
+    screen_is("set_pin_page")
+    expect_text("Enter your current PIN")
+    keypad("1111")
+    assert app.lock.pin_enabled
+
+
+@step("PIN off: right PIN turns it off; fingerprint lock stays", 0.6)
+def _():
+    keypad("0426")
+    assert not app.lock.pin_enabled and app.lock.biometric
+
+
+@step("PIN lock back on for the rest of the test", 0.6)
+def _():
+    screen_is("security_page")
+    tap("Fingerprint lock")                     # fingerprint off
+    assert not app.lock.biometric
+    tap("PIN lock")
+
+
+@step("set the PIN again", 0.8)
+def _():
+    screen_is("set_pin_page")
+    keypad("0426")
+
+
+@step("repeat it", 0.8)
+def _():
+    keypad("0426")
+
+
+@step("PIN lock on; back", 0.6)
+def _():
+    assert app.lock.pin_enabled
+    screen_is("security_page")
     back()
 
 
@@ -1119,17 +1246,60 @@ def _():
     tap("Categories")
 
 
-@step("categories page: add, move, remove, restore, business", 0.6)
+@step("categories page: top six, More, new, star, edit, delete, restore", 0.6)
 def _():
     screen_is("categories")
-    type_into("New category", "Pets")
-    tap("Add")
-    tap("Down")
-    tap("Up")
-    tap("Remove")
+    expect_text("Show first")
+    expect_text("More")
+    tap("+  New category")
+    sheet("CategoryEditor")
+    type_into("e.g. Tea, Petrol, Rent", "Pets")
+    tap("Add category")
+
+
+@step("Pets added under More; star moves it to the top list", 0.5)
+def _():
+    from emergerpay.ui.kit import IconButton
+
+    names = [c.name for c in app.db.list_categories()]
+    assert names.index("Pets") >= 6, names
+    stars = [w for w in app.sm.current_screen.walk() if isinstance(w, IconButton) and w.name == "star"]
+    stars[-1].dispatch("on_release")          # Pets is the last row of More
+    top = [c.name for c in app.db.top_categories()]
+    assert top[-1] == "Pets" and len(top) == 6, top
+
+
+@step("arrows reorder the top list", 0.5)
+def _():
+    before = [c.name for c in app.db.top_categories()]
+    tap_icon("down", 0)                        # Grocery down one
+    after = [c.name for c in app.db.top_categories()]
+    assert after[:2] == [before[1], before[0]], (before, after)
+    tap_icon("up", 1)                          # row 2 (Grocery now) up: back again
+    assert [c.name for c in app.db.top_categories()] == before
+
+
+@step("tap a category -> edit -> delete, then restore", 0.5)
+def _():
+    tap("Pets")
+    sheet("CategoryEditor")
+    tap("Delete category")
+
+
+@step("delete confirmed", 0.8)
+def _():
+    find("Delete", cls="AppButton").dispatch("on_release")
+    assert "Pets" not in [c.name for c in app.db.list_categories()]
+
+
+@step("dialogs closed; Restore brings it back", 0.6)
+def _():
+    expect_text("Deleted")
     tap("Restore")
-    tap("Personal")
+    assert "Pets" in [c.name for c in app.db.list_categories()]
+    assert not modals(), modals()
     back()
+    screen_is("prefs_page")
 
 
 @step("language", 0.6)
@@ -1400,14 +1570,14 @@ def _():
     assert app.check_updates(force=True) is True
 
 
-@step("optional notice: version, what's new; Download opens the APK link", 0.5)
+@step("optional notice: version, what's new; Update (no installer here) opens the APK link", 0.5)
 def _():
     assert update_popup() is not None, "no update notice"
     expect_text("Update available")
     expect_text("Faster receipts")
     shot("15_update")
     n = len(OPENED)
-    tap("Download update")
+    tap("Update")
     assert OPENED[n:] == [RELEASE["apk_url"]]
 
 
@@ -1423,13 +1593,13 @@ def _():
     assert app.show_update_notice() is True
 
 
-@step("required: no Later; Back and Download don't close it")
+@step("required: no Later; Back and Update don't close it")
 def _():
     p = update_popup()
     expect_text("Please update EMerger")
     assert find("Later") is None
     back()
-    tap("Download update")
+    tap("Update")
     assert update_popup() is p
     p.dismiss(animation=False)
     RELEASE["min_version"] = "0.0.0"

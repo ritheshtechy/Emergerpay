@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,ttf,txt
 source.exclude_dirs = tests,tools,bin,.buildozer,.git,emergerpay/server,android,website,docs,site,supabase
 source.exclude_patterns = emergerpay/assets/fonts/NotoSansTamil-Regular.ttf
-version = 0.0.3
+version = 0.0.4
 
 # Pillow: receipt screenshots and PDF export. (ReportLab's p4a recipe downloads from a non-GitHub host.)
 requirements = python3,kivy==2.3.1,pillow,plyer,pyjnius,android,certifi
@@ -28,11 +28,12 @@ android.skip_update = True
 android.minapi = 26
 android.archs = arm64-v8a, armeabi-v7a
 android.allow_backup = False
-# Java helpers: reminder alarms + notifications, export sharing (built by android/helpers/build.sh)
+# Java helpers: reminders, notifications, export sharing, receipt OCR, fingerprint prompt and the
+# Share-menu receiver (built by android/helpers/build.sh)
 android.add_aars = android/emergerpay-helpers.aar
 android.add_gradle_repositories = flatDir { dirs 'libs' }
-# Appear in the Share menu for receipt screenshots / text
-android.manifest.intent_filters = android/share_intent_filters.xml
+# The Share-menu target is org.emerger.helpers.ShareActivity (android/helpers/AndroidManifest.xml):
+# it copies the receipt and opens EMerger in its OWN task, so the UPI app stays separate.
 # One app instance: a share opens the running app instead of a second copy
 android.manifest.launch_mode = singleTask
 # On-device text recognition for receipt screenshots (offline, bundled model)

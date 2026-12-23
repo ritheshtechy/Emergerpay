@@ -41,7 +41,8 @@ public class ReceiptOcr {
      */
     public interface Callback {
         /**
-         * text: everything read; layout: one line per text line, "height<TAB>text"
+         * text: everything read; layout: one line per text line, "height<TAB>text<TAB>l,t,r,b"
+         * (the box as fractions of the picture)
          * (the amount is the tallest number on a receipt); error: why it failed.
          */
         void onResult(String text, String layout, String error);
@@ -137,7 +138,8 @@ public class ReceiptOcr {
         void done(String text, String layout, String error);
     }
 
-    private static void process(TextRecognizer recognizer, InputImage image, final Done done) {
+    private static void process(TextRecognizer recognizer, final InputImage image, final Done done) {
+        final float iw = Math.max(1, image.getWidth()), ih = Math.max(1, image.getHeight());
         recognizer.process(image)
                 .addOnSuccessListener(new OnSuccessListener<Text>() {
                     @Override
@@ -149,7 +151,15 @@ public class ReceiptOcr {
                                 Rect box = line.getBoundingBox();
                                 int height = box == null ? 0 : box.height();
                                 layout.append(height).append('\t')
-                                      .append(line.getText().replace('\n', ' ')).append('\n');
+                                      .append(line.getText().replace('\n', ' ').replace('\t', ' '));
+                                if (box != null) {
+                                    // where the line is, as fractions of the picture (the app looks
+                                    // at the big amount's first character there: ₹ or a digit?)
+                                    layout.append('\t').append(String.format(java.util.Locale.US,
+                                            "%.4f,%.4f,%.4f,%.4f", box.left / iw, box.top / ih,
+                                            box.right / iw, box.bottom / ih));
+                                }
+                                layout.append('\n');
                             }
                         }
                         done.done(text == null ? "" : text, layout.toString(), "");

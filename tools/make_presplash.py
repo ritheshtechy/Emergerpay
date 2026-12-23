@@ -41,12 +41,11 @@ def main() -> None:
                                              radius=90, fill=(0, 0, 0, 110))
     img.paste(Image.new("RGB", (w, h), (0, 0, 0)), (0, 0), shadow.filter(ImageFilter.GaussianBlur(40)).split()[3])
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((cx - s // 2 - 18, cy - s // 2 - 18, cx + s // 2 + 18, cy + s // 2 + 18), radius=106,
-                        fill=(41, 110, 98))
-    d.rounded_rectangle((cx - s // 2, cy - s // 2, cx + s // 2, cy + s // 2), radius=90, fill=(255, 255, 255))
-    f = font(156)
-    bb = d.textbbox((0, 0), "E", font=f)
-    d.text((cx - (bb[2] - bb[0]) / 2 - bb[0], cy - (bb[3] - bb[1]) / 2 - bb[1]), "E", font=f, fill=EMERALD)
+    logo = Image.open(ROOT / "docs" / "brand" / "emerger-logo.png").convert("RGB").resize((s, s), Image.LANCZOS)
+    mask = Image.new("L", (s * 4, s * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, s * 4 - 1, s * 4 - 1), radius=s * 4 * 0.24, fill=255)
+    img.paste(logo, (cx - s // 2, cy - s // 2), mask.resize((s, s), Image.LANCZOS))
+    d = ImageDraw.Draw(img)
 
     def centred(text, y, fnt, fill):
         b = d.textbbox((0, 0), text, font=fnt)

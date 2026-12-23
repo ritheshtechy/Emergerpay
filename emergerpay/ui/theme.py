@@ -64,8 +64,14 @@ FONT_DISPLAY = sp(40)
 
 # Categories: icon, colour, short label (by the default category names).
 CATEGORY_STYLE = {
+    "Grocery": ("cart", "#5E9B57", "Grocery"),
+    "Food": ("food", "#D9663F", "Food"),
+    "Snacks": ("cookie", "#C98A2E", "Snacks"),
+    "Medicine": ("pill", "#3A9E86", "Medicine"),
+    "P2P": ("users", "#4C6FBF", "P2P"),
+    "Hospital": ("hospital", "#C0504D", "Hospital"),
     "Food & Dining": ("food", "#D9663F", "Food"),
-    "Groceries": ("cart", "#5E9B57", "Groceries"),
+    "Groceries": ("cart", "#5E9B57", "Grocery"),
     "Transport": ("transport", "#3E7CA6", "Transport"),
     "Fuel": ("fuel", "#8E4A7B", "Fuel"),
     "Bills & Utilities": ("bolt", "#C9A25B", "Bills"),
@@ -84,10 +90,21 @@ CATEGORY_STYLE = {
 
 
 def cat_style(cat) -> tuple[str, tuple, str]:
-    """(icon name, colour, short label) for a category (None = uncategorized)."""
+    """(icon name, colour, short label) for a category (None = uncategorized).
+
+    A category's own picture and colour (chosen in the app, saved in cat.icon / cat.color) win;
+    else the built-in style for its name; else a tag."""
     if cat is None:
         return "tag", INK3, "Uncategorized"
+    from .icons import NAMES
+
     icon_name, colour, short = CATEGORY_STYLE.get(cat.name, ("tag", cat.color or "#6B7280", cat.name))
+    if cat.icon in NAMES:
+        icon_name = cat.icon
+        if cat.color and cat.color.startswith("#") and len(cat.color) == 7:
+            colour = cat.color
+    if len(short) > 12:
+        short = short[:11] + "…"
     return icon_name, hx(colour), short
 
 

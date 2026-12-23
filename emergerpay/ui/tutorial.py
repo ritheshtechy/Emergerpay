@@ -90,6 +90,14 @@ def _arrow_row(columns: int, at: int, direction="down", h=dp(40)) -> GridLayout:
 def _circle_icon(letter, colour, label, on=False) -> BoxLayout:
     col = BoxLayout(orientation="vertical", spacing=dp(3))
     hold = AnchorLayout(size_hint_y=None, height=dp(44))
+    if letter == "LOGO":                       # EMerger's own icon in the share list
+        ring = K.Box(bg=(0, 0, 0, 0), border=T.GOLD, border_width=dp(1.6), radius=dp(14),
+                     size_hint=(None, None), size=(dp(48), dp(48)), padding=dp(4))
+        ring.add_widget(K.logo_mark(dp(40)))
+        hold.add_widget(ring)
+        col.add_widget(hold)
+        col.add_widget(_txt(label, sp(9.5), T.INK, bold=True, h=dp(14)))
+        return col
     disc = Widget(size_hint=(None, None), size=(dp(40), dp(40)))
     with disc.canvas:
         Color(rgba=colour)
@@ -149,7 +157,7 @@ def _share_sheet() -> AnchorLayout:
     row1 = GridLayout(cols=4, size_hint_y=None, height=dp(66))
     for letter, colour, name, on in (("M", (0.26, 0.52, 0.96, 1), "Messages", False),
                                      ("@", (0.86, 0.27, 0.22, 1), "Mail", False),
-                                     ("E", T.EMERALD, "EMerger", True),
+                                     ("LOGO", T.EMERALD, "EMerger", True),
                                      ("D", (0.98, 0.74, 0.02, 1), "Drive", False)):
         row1.add_widget(_circle_icon(letter, colour, name, on))
     row2 = GridLayout(cols=4, size_hint_y=None, height=dp(66))
@@ -163,30 +171,30 @@ def _share_sheet() -> AnchorLayout:
 
 
 def _confirm_sheet() -> AnchorLayout:
-    read = K.Box(bg=T.TINT, radius=dp(10), size_hint_y=None, height=dp(26), padding=[dp(8), 0])
-    read.add_widget(_txt(f"{K.ic('check')}  Read from your receipt", sp(10), T.EMERALD, bold=True, halign="left", h=dp(26)))
     field = lambda cap, val: _field(cap, val)  # noqa: E731
-    cats = GridLayout(cols=4, size_hint_y=None, height=dp(46), spacing=dp(5))
-    for name, icon_name, on in (("Food", "food", True), ("Travel", "transport", False),
-                                ("Shop", "bag", False), ("Bills", "bolt", False)):
-        tile = K.Box(bg=T.MIST if on else T.IVORY, border=T.EMERALD if on else (0, 0, 0, 0), radius=dp(10),
-                     orientation="vertical", padding=[0, dp(4)])
-        ic = AnchorLayout(size_hint_y=None, height=dp(20))
-        ic.add_widget(K.Icon(name=icon_name, px=dp(15), tint=T.EMERALD if on else T.INK2))
+    cats = GridLayout(cols=4, size_hint_y=None, height=dp(84), spacing=dp(4))
+    for name, icon_name, colour, on in (("Grocery", "cart", "#5E9B57", False), ("Fuel", "fuel", "#8E4A7B", False),
+                                        ("Food", "food", "#D9663F", True), ("Snacks", "cookie", "#C98A2E", False),
+                                        ("Medicine", "pill", "#3A9E86", False), ("P2P", "users", "#4C6FBF", False),
+                                        ("More", "dots", "#6B7280", False), ("New", "plus", "#0E5A4D", False)):
+        tint = T.hx(colour)
+        tile = K.Box(bg=T.MIST if on else T.IVORY, border=T.EMERALD if on else (0, 0, 0, 0), radius=dp(9),
+                     orientation="vertical", padding=[0, dp(3)])
+        ic = AnchorLayout(size_hint_y=None, height=dp(18))
+        ic.add_widget(K.Icon(name=icon_name, px=dp(14), tint=tint))
         tile.add_widget(ic)
-        tile.add_widget(_txt(name, sp(9), T.INK, bold=on, h=dp(14)))
+        tile.add_widget(_txt(name, sp(8.5), T.INK, bold=on, h=dp(13)))
         cats.add_widget(tile)
     return _phone(
         _txt("Add from receipt", sp(12.5), T.INK, bold=True, halign="left"),
-        read,
-        _txt("₹250.00", sp(24), T.INK, bold=True, h=dp(34)),
+        _txt("₹250.00", sp(24), T.INK, bold=True, h=dp(32)),
         field("Paid to", "Raju Tea Stall"),
         field("Date & time", "20 Dec 2026, 01:15 PM"),
         _txt("Category", sp(10.5), T.INK, bold=True, halign="left", h=dp(16)),
         cats,
         Widget(),
-        _arrow_row(1, 0, h=dp(30)),
-        _ring(_button("Confirm", h=dp(30))),
+        _arrow_row(1, 0, h=dp(26)),
+        _ring(_button("Confirm", h=dp(28))),
     )
 
 
@@ -243,10 +251,10 @@ def _plus_menu() -> AnchorLayout:
 
 def _ready() -> AnchorLayout:
     rows = []
-    for icon_name, title, sub in (("insights", "Dashboards", "Swipe for charts"),
-                                  ("history", "History", "Search and filter"),
+    for icon_name, title, sub in (("insights", "Dashboards", "Swipe; tap a bar for its amount"),
+                                  ("grid", "Categories", "Your top six, with pictures"),
                                   ("target", "Budgets", "Alerts at 80%"),
-                                  ("lock", "App lock", "PIN or fingerprint")):
+                                  ("fingerprint", "App lock", "Fingerprint, PIN or both")):
         row = K.Box(bg=T.IVORY, radius=dp(12), size_hint_y=None, height=dp(46), padding=[dp(10), 0],
                     spacing=dp(10))
         hold = AnchorLayout(size_hint_x=None, width=dp(26))
@@ -271,11 +279,11 @@ SLIDES = [
      "Pay as usual in Google Pay, PhonePe, Paytm, BHIM or your bank's app. On the payment success screen, "
      "tap [b]Share[/b]."),
     (_share_sheet, "Tap EMerger",
-     "In the share list, tap [b]EMerger[/b]. Don't see it? Tap [b]More[/b] and look for EMerger. You can also "
-     "take a screenshot and add it later."),
+     "In the share list, tap [b]EMerger[/b]. It opens as its own app, and after you save you stay on "
+     "EMerger's Home. Don't see it? Tap [b]More[/b] in the list."),
     (_confirm_sheet, "Check and Confirm",
-     "EMerger reads the amount, who you paid, and the date and time on your phone. Check them, tap a "
-     "[b]category[/b], then tap [b]Confirm[/b]."),
+     "EMerger reads the amount, who you paid, the date and time. Tap a [b]category[/b]: your top six come "
+     "first, the rest are under [b]More[/b], and [b]New[/b] adds your own. Then [b]Confirm[/b]."),
     (_plus_menu, "Screenshot or cash? Tap +",
      "Tap the green [b]+[/b] button to add a screenshot you saved earlier, or a [b]Cash expense[/b] with the "
      "amount, what it was for and a category."),
@@ -451,8 +459,8 @@ def home_tour_steps(home) -> list:
     bar = getattr(home, "bottom_bar", None)
     return [
         (lambda: getattr(home, "deck", None), "Your dashboards",
-         "Swipe left or right, or tap the round arrows, to see this month's total, a daily, weekly or monthly "
-         "chart, and your top spends."),
+         "Swipe left or right, or tap the round arrows: this month's total, a daily, weekly or monthly "
+         "chart (tap a bar to see what you spent), and your top spends."),
         (lambda: bar.fab if bar else None, "Add an expense",
          "Tap + to add a payment screenshot you saved, or a cash expense. To add a payment right after paying, "
          "use Share in your UPI app."),
@@ -461,7 +469,7 @@ def home_tour_steps(home) -> list:
         (lambda: bar.tabs.get("insights") if bar else None, "Insights",
          "See where your money goes each month, by category, personal and business."),
         (lambda: bar.tabs.get("settings") if bar else None, "Settings",
-         "Your profile, app lock, monthly budget, export, language, and this tutorial again."),
+         "Your profile, fingerprint or PIN lock, categories, monthly budget, export, and this tutorial again."),
     ]
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from decimal import Decimal
 
 from kivy.app import App
@@ -49,21 +50,23 @@ def muted(text="", **kw) -> Label:
     return txt(text, **kw)
 
 
+FIELD_BG = str(Path(__file__).resolve().parents[1] / "assets" / "field_bg.png")
+
+
 def field(hint="", text="", *, multiline=False, input_filter=None, password=False, max_len=None,
           input_type="text") -> TextInput:
     """Text box. input_type picks the phone keyboard: "number", "tel", "text"."""
     ti = TextInput(hint_text=hint, text=text, multiline=multiline, input_filter=input_filter, password=password,
                    input_type=input_type,
                    size_hint_y=None, height=T.TAP, font_size=T.FONT, padding=[dp(14), dp(15)],
-                   background_normal="", background_active="", background_color=(0, 0, 0, 0),
                    foreground_color=T.INK, hint_text_color=T.INK3, cursor_color=T.BRAND, write_tab=False)
     # The design's soft ivory field with rounded corners.
-    from kivy.graphics import Color, RoundedRectangle
-
-    with ti.canvas.before:
-        Color(rgba=T.IVORY)
-        bg = RoundedRectangle(radius=[dp(14)], pos=ti.pos, size=ti.size)
-    ti.bind(pos=lambda w, v: setattr(bg, "pos", v), size=lambda w, v: setattr(bg, "size", v))
+    # A real rounded picture, tinted ivory. With no picture (background_normal ""), Kivy's
+    # border image borrows the last texture drawn, and the background colour drawn on top
+    # left the typed words invisible (names and budget amounts while typing).
+    ti.background_normal = ti.background_active = FIELD_BG
+    ti.background_color = T.IVORY
+    ti.border = (32, 32, 32, 32)
     if max_len:
         ti.bind(text=lambda w, v: setattr(w, "text", v[:max_len]) if len(v) > max_len else None)
     return ti
@@ -161,15 +164,9 @@ class AppBar(BoxLayout):
             b.bind(on_release=lambda *_: app().go_back())
             self.add_widget(_middle(b))
         if logo:
-            mark = Label(text="E", bold=True, color=T.WHITE, font_size=dp(17), size_hint=(None, None),
-                         size=(dp(32), dp(32)))
-            with mark.canvas.before:
-                from kivy.graphics import Color, RoundedRectangle
+            from .kit import logo_mark
 
-                Color(rgba=T.EMERALD)
-                rr = RoundedRectangle(radius=[dp(10)], pos=mark.pos, size=mark.size)
-            mark.bind(pos=lambda w, v: setattr(rr, "pos", v), size=lambda w, v: setattr(rr, "size", v))
-            self.add_widget(_middle(mark))
+            self.add_widget(_middle(logo_mark(dp(34))))
         self.lbl = Label(text=self.title, bold=True, color=T.INK, halign="left", valign="middle",
                          font_size=sp(18) if logo else (sp(20) if back else T.FONT_TITLE), shorten=True)
         self.lbl.bind(size=lambda w, v: setattr(w, "text_size", v))
@@ -264,7 +261,7 @@ class BaseScreen(Screen):
 
 # ==================================================================== lock
 class LockScreen(BaseScreen):
-    """FR-2: local app lock (device biometrics or app PIN)."""
+    """FR-2: app lock: an EMerger PIN, the phone's fingerprint, or both (fingerprint first)."""
 
     title = ""
     back = False
@@ -278,29 +275,40 @@ class LockScreen(BaseScreen):
         b.clear_widgets()
         self.pin = ""
         b.add_widget(Widget())
-        mark = Label(text="E", bold=True, color=T.WHITE, font_size=dp(30), size_hint=(None, None),
-                     size=(dp(64), dp(64)))
-        with mark.canvas.before:
-            from kivy.graphics import Color, RoundedRectangle
+        from .kit import logo_mark
 
-            Color(rgba=T.EMERALD)
-            rr = RoundedRectangle(radius=[dp(20)], pos=mark.pos, size=mark.size)
-        mark.bind(pos=lambda w, v: setattr(rr, "pos", v), size=lambda w, v: setattr(rr, "size", v))
+        mark = logo_mark(dp(72))
         b.add_widget(_middle_row(mark))
+        a = app()
+        fingerprint = a.lock.biometric
+        if not a.lock.pin_enabled:
+            # Fingerprint lock only: the system prompt (the phone's own lock is its backup).
+            b.add_widget(txt("[b]EMerger is locked[/b]", size=T.FONT_LG, halign="center"))
+            b.add_widget(muted("Unlock with your fingerprint or your phone's screen lock.", halign="center"))
+            self.msg = muted("", halign="center", color=T.DANGER)
+            b.add_widget(self.msg)
+            b.add_widget(Widget(size_hint_y=None, height=dp(12)))
+            bio = AppButton(text="Unlock with fingerprint")
+            bio.bind(on_release=lambda *_: a.platform.authenticate_fingerprint(self._bio))
+            b.add_widget(bio)
+            Clock.schedule_once(lambda dt: a.platform.authenticate_fingerprint(self._bio), 0.3)
+            self.dots = PinDots(count=4)
+            b.add_widget(Widget())
+            self._pad = _PinValue(self)
+            return
         b.add_widget(txt("[b]Enter app PIN[/b]", size=T.FONT_LG, halign="center"))
         b.add_widget(muted("This is your EMerger lock, not your UPI PIN.", halign="center"))
-        a = app()
         self.dots = PinDots(count=a.lock.pin_length or 4)
         b.add_widget(_middle_row(self.dots))
         self.msg = muted("", halign="center", color=T.DANGER)
         b.add_widget(self.msg)
         pad = NumPad(self._key, decimal=False, outlined=True)
         b.add_widget(pad)
-        if a.lock.biometric and a.platform.biometric_available():
-            bio = secondary(text="Use fingerprint / screen lock")
-            bio.bind(on_release=lambda *_: a.platform.authenticate_device(self._bio))
+        if fingerprint:
+            bio = secondary(text="Use fingerprint")
+            bio.bind(on_release=lambda *_: a.platform.authenticate_fingerprint(self._bio))
             b.add_widget(bio)
-            Clock.schedule_once(lambda dt: a.platform.authenticate_device(self._bio), 0.3)
+            Clock.schedule_once(lambda dt: a.platform.authenticate_fingerprint(self._bio), 0.3)
         b.add_widget(Widget())
         self._pad = _PinValue(self)
 
@@ -313,6 +321,8 @@ class LockScreen(BaseScreen):
     def _bio(self, ok):
         if ok:
             app().unlocked()
+        elif hasattr(self, "msg") and not app().lock.pin_enabled:
+            self.msg.text = "Not unlocked. Tap the button to try again."
 
     def _on_pin(self, pad, value):
         self.dots.filled = len(value)
@@ -473,74 +483,78 @@ class ResultScreen(BaseScreen):
 
 # ============================================================== categories
 class CategoriesScreen(BaseScreen):
-    """Add, rename, reorder, remove (and restore) categories; personal or business."""
+    """Your top six (shown first when adding an expense), then the rest; + New; tap one to edit."""
 
     title = "Categories"
     ads = False
 
     def refresh(self):
+        from ..core.categories import TOP_COUNT
+        from . import kit as K
+        from .category_ui import CategoryEditor
+
         a = app()
         b = self.body
         b.clear_widgets()
-        add_row = row()
-        self.new_name = field("New category name", max_len=30)
-        add = AppButton(text="Add", size_hint_x=None, width=dp(80))
-        add.bind(on_release=lambda *_: self.add())
-        add_row.add_widget(self.new_name)
-        add_row.add_widget(add)
-        b.add_widget(add_row)
-        cats = a.db.list_categories(include_hidden=True)
-        for i, c in enumerate(cats):
-            card = Card(padding=dp(10), spacing=dp(6))
-            name = field(text=c.name, max_len=30)
-            name.bind(focus=lambda w, f, cat=c: None if f else self.rename(cat, w.text))
-            card.add_widget(name)
-            ctl = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(6))
-            for label, fn in (
-                ("Up", lambda cat=c, idx=i: self.move(cats, idx, -1)),
-                ("Down", lambda cat=c, idx=i: self.move(cats, idx, 1)),
-                ("Restore" if c.is_hidden else "Remove", lambda cat=c: self.toggle(cat, "is_hidden")),
-                ("Business" if c.business else "Personal", lambda cat=c: self.toggle(cat, "business")),
-            ):
-                btn = secondary(text=label, height=dp(40), font_size=T.FONT_SM)
-                btn.bind(on_release=lambda _b, f=fn: f())
-                ctl.add_widget(btn)
-            card.add_widget(ctl)
-            if c.is_hidden:
-                card.opacity = 0.55
-            b.add_widget(card)
+        new = AppButton(text="+  New category")
+        new.bind(on_release=lambda *_: CategoryEditor(on_saved=lambda c: self.refresh()).open())
+        b.add_widget(new)
+        cats = a.db.list_categories()
+        top, rest = cats[:TOP_COUNT], cats[TOP_COUNT:]
+        b.add_widget(K.section_head("Show first"))
+        b.add_widget(K.small("These appear first when you add an expense. Use the arrows to change the order."))
+        b.add_widget(K.list_card([self._row(c, i, len(cats), True) for i, c in enumerate(top)]))
+        if rest:
+            b.add_widget(K.section_head("More"))
+            b.add_widget(K.small(f"Tap {K.ic('star')} to move a category to the top list. Tap any category to edit it."))
+            b.add_widget(K.list_card([self._row(c, TOP_COUNT + i, len(cats), False) for i, c in enumerate(rest)]))
+        hidden = [c for c in a.db.list_categories(include_hidden=True) if c.is_hidden]
+        if hidden:
+            b.add_widget(K.section_head("Deleted"))
+            rows = []
+            for c in hidden:
+                restore = secondary(text="Restore", size_hint=(None, None), width=dp(96), height=dp(38),
+                                    font_size=T.FONT_SM)
+                restore.bind(on_release=lambda _b, cat=c: self._restore(cat))
+                icon_name, colour, _short = T.cat_style(c)
+                rows.append(K.SettingRow(icon_name, esc(c.name), chevron=False, right=restore, tile_colour=colour))
+            b.add_widget(K.list_card(rows))
 
-    def add(self):
-        try:
-            app().svc.add_category(self.new_name.text)
-        except ValueError as e:
-            toast(str(e))
-            return
+    def _row(self, c, pos, total, on_top):
+        from ..core.categories import TOP_COUNT
+        from . import kit as K
+        from .category_ui import CategoryEditor
+
+        icon_name, colour, _short = T.cat_style(c)
+        ctl = BoxLayout(size_hint=(None, None), height=dp(40), spacing=dp(6))
+        if on_top:
+            for name, d, ok in (("up", -1, pos > 0), ("down", 1, True)):
+                btn = K.IconButton(name=name, box=dp(36), px=dp(17), outlined=True)
+                btn.disabled = not ok
+                btn.opacity = 1 if ok else 0.3
+                btn.bind(on_release=lambda _b, cat=c, p=pos + d: self._move(cat, p))
+                ctl.add_widget(btn)
+        else:
+            star = K.IconButton(name="star", box=dp(36), px=dp(17), outlined=True, tint=T.GOLD)
+            star.bind(on_release=lambda _b, cat=c: self._move(cat, TOP_COUNT - 1, to_top=True))
+            ctl.add_widget(star)
+        ctl.width = dp(78) if on_top else dp(36)
+        sub = ("Business · " if c.business else "") + (f"#{pos + 1}" if on_top else "")
+        row = K.SettingRow(icon_name, esc(c.name), sub, chevron=False, right=ctl, tile_colour=colour)
+        row.bind(on_release=lambda *_: CategoryEditor(c, on_saved=lambda _c: self.refresh()).open())
+        return row
+
+    def _move(self, cat, position, to_top=False):
+        app().db.move_category(cat.id, position)
+        if to_top:
+            toast(f"'{cat.name}' is now in the top list")
         self.refresh()
 
-    def rename(self, cat, text):
-        if text.strip() and text.strip() != cat.name:
-            cat.name = text.strip()
-            try:
-                app().db.update_category(cat)
-            except ValueError as e:
-                toast(str(e))
-
-    def toggle(self, cat, attr):
-        setattr(cat, attr, not getattr(cat, attr))
+    def _restore(self, cat):
+        cat.is_hidden = False
         app().db.update_category(cat)
         self.refresh()
 
-    def move(self, cats, idx, d):
-        j = idx + d
-        if 0 <= j < len(cats):
-            ids = [c.id for c in cats]
-            ids[idx], ids[j] = ids[j], ids[idx]
-            app().db.reorder_categories(ids)
-            self.refresh()
-
-
-# ================================================================= budgets
 class BudgetsScreen(BaseScreen):
     """FR-22: monthly budget per category."""
 
@@ -559,6 +573,7 @@ class BudgetsScreen(BaseScreen):
         for c in a.db.list_categories():
             ti = field("No budget", text=f"{existing[c.id]:.0f}" if c.id in existing else "", input_filter="float",
                        input_type="number")
+            ti.background_color = T.WHITE        # white boxes: this page is ivory
             self.inputs[c.id] = ti
             b.add_widget(row(txt(esc(c.name)), ti))
         save = AppButton(text=_("Save"))

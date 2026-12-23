@@ -36,13 +36,20 @@ class AppLock:
         self.db = db
         self.clock = clock
 
+    # Two independent locks: an EMerger PIN, and the phone's fingerprint (with the phone's own
+    # screen lock as its fallback). Either, both, or neither.
     @property
-    def enabled(self) -> bool:
+    def pin_enabled(self) -> bool:
         return self.db.get_setting("lock_hash") is not None
 
     @property
     def biometric(self) -> bool:
         return self.db.get_setting("lock_biometric") == "1"
+
+    @property
+    def enabled(self) -> bool:
+        """EMerger asks to unlock when it opens (PIN lock, fingerprint lock, or both)."""
+        return self.pin_enabled or self.biometric
 
     @property
     def pin_length(self) -> int:
@@ -51,8 +58,8 @@ class AppLock:
 
     def matches(self, pin: str) -> bool:
         """Check a PIN without counting a failed attempt."""
-        if not self.enabled:
-            return True
+        if not self.pin_enabled:
+            return not self.enabled
         salt = bytes.fromhex(self.db.get_setting("lock_salt") or "")
         return hmac.compare_digest(_hash(pin, salt), self.db.get_setting("lock_hash") or "")
 
@@ -67,17 +74,23 @@ class AppLock:
         self.db.set_setting("lock_len", str(len(pin)))
         self.db.set_setting("lock_failures", "0")
 
-    def disable(self) -> None:
-        for k in ("lock_salt", "lock_hash", "lock_failures", "lock_until", "lock_biometric", "lock_len", "lock_strikes"):
+    def disable_pin(self) -> None:
+        """Turn off the PIN lock only (a fingerprint lock stays)."""
+        for k in ("lock_salt", "lock_hash", "lock_failures", "lock_until", "lock_len", "lock_strikes"):
             self.db.set_setting(k, None)
+
+    def disable(self) -> None:
+        """Turn off both locks."""
+        self.disable_pin()
+        self.db.set_setting("lock_biometric", None)
 
     def locked_out_for(self) -> int:
         until = float(self.db.get_setting("lock_until", "0") or 0)
         return max(0, int(until - self.clock()))
 
     def verify(self, pin: str) -> bool:
-        if not self.enabled:
-            return True
+        if not self.pin_enabled:
+            return not self.enabled
         if self.locked_out_for():
             return False
         if self.matches(pin):

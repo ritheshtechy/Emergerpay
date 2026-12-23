@@ -71,11 +71,11 @@ def test_edit_expense(svc, db):
     e = svc.edit_expense(p.id, amount="260", payee_name="Raju Tea Stall", when=datetime(2026, 12, 18, 9, 5),
                          category_id=food.id, note="Breakfast")
     assert e.amount == D("260") and e.payee_name == "Raju Tea Stall"
-    assert e.initiated_at == datetime(2026, 12, 18, 9, 5) and e.category_name == "Food & Dining"
+    assert e.initiated_at == datetime(2026, 12, 18, 9, 5) and e.category_name == "Food"
     assert db.get_expense(p.id).note == "Breakfast"
     # Only the given fields change.
     e = svc.edit_expense(p.id, note="Tea")
-    assert e.amount == D("260") and e.category_name == "Food & Dining" and db.get_expense(p.id).note == "Tea"
+    assert e.amount == D("260") and e.category_name == "Food" and db.get_expense(p.id).note == "Tea"
     with pytest.raises(ValueError):
         svc.edit_expense(p.id, amount="-5")
 

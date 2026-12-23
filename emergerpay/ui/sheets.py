@@ -115,7 +115,6 @@ class CashSheet(Sheet):
     def render(self):
         from .screens import detached
 
-        a = app()
         b = self.box
         b.clear_widgets()
         b.add_widget(K.sheet_head(_("Cash expense"), on_close=self.dismiss))
@@ -124,32 +123,16 @@ class CashSheet(Sheet):
         self._show()
         b.add_widget(self.amount_lbl)
         b.add_widget(detached(self.reason_box))
-        head = BoxLayout(size_hint_y=None, height=dp(26))
-        head.add_widget(K.label("[b]Category[/b]", size=sp(13.5)))
-        edit = K.LinkLabel(text="[b]Edit[/b]", markup=True, color=T.EMERALD, font_size=sp(13), size_hint_x=None,
-                           width=dp(50))
-        edit.bind(on_release=lambda *_: a.go("categories") or self.dismiss())
-        head.add_widget(edit)
-        b.add_widget(head)
-        chips = K.HScroll(height=dp(42))
-        for cat in self._cats():
-            icon_name, colour, _short = T.cat_style(cat)
-            c = CatChip(icon_name, cat.name, colour, on=cat.id == self.selected, value=cat.id)
-            c.bind(on_release=lambda ch: self._pick(ch.value))
-            chips.add(c)
-        b.add_widget(chips)
+        from .category_ui import category_picker
+
+        b.add_widget(K.label("[b]Category[/b]", size=sp(13.5)))
+        b.add_widget(category_picker(self.selected, self._pick))
         b.add_widget(K.NumPad(self._key))
         cancel = secondary(text=_("Cancel"))
         cancel.bind(on_release=lambda *_: self.dismiss())
         save = AppButton(text=_("Save"))
         save.bind(on_release=lambda *_: self.save())
         self.footer(cancel, save)
-
-    def _cats(self):
-        a = app()
-        usage = a.db.category_usage()
-        cats = a.db.list_categories()
-        return sorted(cats, key=lambda c: (-usage.get(c.id, 0), c.sort_order))
 
     def _show(self):
         shown = self.amount or "[color=97a19d]0[/color]"
@@ -183,23 +166,6 @@ class CashSheet(Sheet):
         a.after_saved(p, before)
         cat = f" for {p.category_name}" if p.category_name else ""
         toast(f"Added cash {K.money(p.amount)}{cat}")
-
-
-class CatChip(ButtonBehavior, K.Box):
-    """Rounded chip with a small round icon (the cash sheet's category row)."""
-
-    def __init__(self, icon_name, text, colour, on=False, value=0, **kw):
-        super().__init__(bg=T.WHITE if on else T.IVORY, border=colour if on else (0, 0, 0, 0), border_width=1.4,
-                         radius=dp(20), size_hint=(None, None), height=dp(40), padding=[dp(6), 0, dp(12), 0],
-                         spacing=dp(8), **kw)
-        self.value = value
-        hold = AnchorLayout(size_hint_x=None, width=dp(28))
-        hold.add_widget(K.IconTile(name=icon_name, color=colour, solid=on, box=dp(28), px=dp(15), radius=dp(14)))
-        self.add_widget(hold)
-        lbl = Label(text=f"[b]{esc(text)}[/b]", markup=True, color=T.INK if on else T.INK2, font_size=sp(12.5),
-                    size_hint_x=None)
-        lbl.bind(texture_size=lambda w, v: (setattr(w, "width", v[0]), setattr(self, "width", v[0] + dp(54))))
-        self.add_widget(lbl)
 
 
 def _month_spent() -> Decimal:

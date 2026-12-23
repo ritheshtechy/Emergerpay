@@ -2,7 +2,7 @@
 -- Safe to run again: it only creates what's missing.
 --
 -- What it makes:
---   app_release  one row: the latest app version, the APK download link, "what's new",
+--   app_release  one row: the latest app version, the APK download link and its SHA-256, "what's new",
 --                and the lowest version still allowed (users below it must update).
 --   ads          two rows: 'banner' (top of every page) and 'popup' (once a day).
 --   storage      a public bucket "ads" for the ad pictures.
@@ -26,6 +26,12 @@ values (1, '0.0.1', '0.0.0',
         'https://github.com/ritheshtechy/Emergerpay/releases/latest/download/EMerger.apk',
         'First release.', 70)
 on conflict (id) do nothing;
+
+-- 0.0.4 one-tap update: the APK's SHA-256 (tools/build_release.sh prints it). The app checks the
+-- downloaded file against it before opening Android's installer. Empty = only Android's own
+-- signature check.
+alter table public.app_release add column if not exists apk_sha256 text not null default ''
+  check (apk_sha256 ~ '^([0-9a-f]{64})?$');
 
 -- ------------------------------------------------------------------------ ads
 create table if not exists public.ads (

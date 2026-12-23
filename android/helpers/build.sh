@@ -31,6 +31,9 @@ javac -nowarn -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -classpath "${CP
   $(find src -name '*.java') 2>&1 | grep -v "warning: \[options\]\|^Picked up\|^Note:" || true
 test -f "$out/classes/org/emerger/helpers/ReceiptOcr.class"
 test -f "$out/classes/org/emerger/helpers/Reminders.class"
+test -f "$out/classes/org/emerger/helpers/BiometricGate.class"
+test -f "$out/classes/org/emerger/helpers/ShareActivity.class"
+test -f "$out/classes/org/emerger/helpers/UpdateInstaller.class"
 (cd "$out/classes" && jar cf "$out/aar/classes.jar" .)
 cp AndroidManifest.xml "$out/aar/"
 : > "$out/aar/R.txt"

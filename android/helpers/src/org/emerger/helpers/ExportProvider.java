@@ -41,7 +41,8 @@ public class ExportProvider extends ContentProvider {
         String name = uri.getLastPathSegment();
         if (name == null || name.contains("/") || name.startsWith(".")) throw new FileNotFoundException();
         Context ctx = getContext();
-        File[] dirs = {new File(ctx.getExternalFilesDir(null), "exports"), new File(ctx.getFilesDir(), "exports")};
+        File[] dirs = {new File(ctx.getExternalFilesDir(null), "exports"), new File(ctx.getFilesDir(), "exports"),
+                       new File(ctx.getCacheDir(), "updates")};      // one-tap update APKs
         for (File d : dirs) {
             File f = new File(d, name);
             if (f.isFile()) return f;
@@ -78,6 +79,7 @@ public class ExportProvider extends ContentProvider {
         if (n.endsWith(".pdf")) return "application/pdf";
         if (n.endsWith(".csv")) return "text/csv";
         if (n.endsWith(".txt")) return "text/plain";
+        if (n.endsWith(".apk")) return "application/vnd.android.package-archive";
         return "application/octet-stream";
     }
 

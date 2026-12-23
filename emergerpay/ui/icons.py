@@ -23,12 +23,16 @@ NAMES = {
     "clock": "clock", "alert": "circle-alert", "refresh": "refresh-cw", "brief": "briefcase",
     "wallet": "wallet", "receipt": "receipt", "rupee": "indian-rupee", "sparkles": "sparkles",
     "phone": "smartphone", "user": "user-round", "mail": "mail", "book": "book-open", "help": "circle-help",
-    "hand": "pointer", "party": "party-popper", "copy": "copy", "send": "send",
+    "hand": "pointer", "party": "party-popper", "copy": "copy", "send": "send", "star": "star",
+    "grip": "grip-vertical", "up": "chevron-up", "down": "chevron-down",
     # categories
     "food": "utensils", "transport": "bus", "cart": "shopping-cart", "fuel": "fuel", "bolt": "zap",
     "bag": "shopping-bag", "film": "clapperboard", "heart": "heart", "dots": "ellipsis",
     "house": "house", "school": "graduation-cap", "plane": "plane", "bank": "landmark",
-    "piggy": "piggy-bank", "gift": "gift", "tag": "tag",
+    "piggy": "piggy-bank", "gift": "gift", "tag": "tag", "cookie": "cookie", "pill": "pill",
+    "hospital": "hospital", "car": "car", "train": "train-front", "shirt": "shirt",
+    "music": "music", "game": "gamepad-2", "coffee": "coffee", "wifi": "wifi", "baby": "baby", "dog": "dog",
+    "dumbbell": "dumbbell", "scissors": "scissors", "wrench": "wrench",
 }
 
 try:

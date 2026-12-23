@@ -215,6 +215,59 @@ def settle_when(when: datetime | None, time_read: bool, now: datetime) -> tuple[
     return when, ""
 
 
+def _decide_from_picture(line: str, layout: str, image_path: str):
+    """(amount, other) when the screenshot shows whether the first character is ₹ or a digit."""
+    from .glyph import DIGIT, RUPEE, first_char_kind_at
+
+    m = _SPACED_TWO.match(line or "")
+    if m:
+        token = line.strip()[0] + m.group(1)
+    else:
+        m = _AMOUNT_LINE.match(line or "")
+        if not m:
+            return None
+        token = m.group(1)
+    as_read, stripped = _to_amount(token), _to_amount(token[1:]) if token[1:2].isdigit() else None
+    if as_read is None or stripped is None:
+        return None
+    box = None
+    for _h, row, b in layout_rows(layout):
+        if b and (_fix_ocr_amount(row.strip()) == line or row.strip() == line):
+            box = b
+            break
+    if box is None:
+        return None
+    kind = first_char_kind_at(image_path, box, token)
+    if kind == RUPEE:
+        return stripped, as_read
+    if kind == DIGIT:
+        return as_read, stripped
+    return None
+
+
+_BOX = re.compile(r"^\s*([0-9.]+),([0-9.]+),([0-9.]+),([0-9.]+)\s*$")
+
+
+def layout_rows(layout: str):
+    """(height, text, box or None) per line of the text reader's layout.
+
+    A row is "height<TAB>text" or, from 0.0.4, "height<TAB>text<TAB>l,t,r,b" with the line's box
+    as fractions of the picture."""
+    out = []
+    for row in (layout or "").splitlines():
+        parts = row.split("\t")
+        if len(parts) < 2 or not parts[0].strip().isdigit():
+            continue
+        box = None
+        if len(parts) >= 3:
+            m = _BOX.match(parts[-1])
+            if m:
+                box = tuple(float(v) for v in m.groups())
+                parts = parts[:-1]
+        out.append((int(parts[0]), "\t".join(parts[1:]), box))
+    return out
+
+
 def _amount_from_layout(layout: str) -> Decimal | None:
     return _layout_amount_line(layout)[0]
 
@@ -223,12 +276,7 @@ def _layout_amount_line(layout: str) -> tuple[Decimal | None, str]:
     """The tallest amount-like line: on every UPI receipt the amount is the biggest text."""
     best: tuple[int, Decimal, str] | None = None
     heights = []
-    for row in (layout or "").splitlines():
-        h_s, _, line = row.partition("\t")
-        try:
-            h = int(h_s)
-        except ValueError:
-            continue
+    for h, line, _box in layout_rows(layout):
         heights.append(h)
         line = _fix_ocr_amount(line.strip())
         if not line or _TIME.search(line) or _TWELVE.search(line) or _masked_line(line):
@@ -465,11 +513,9 @@ def amount_candidates(text: str, layout: str = "") -> list[Decimal]:
     text), otherwise numbers written with a ₹-like sign come first.
     """
     heights: dict[str, int] = {}
-    for row in (layout or "").splitlines():
-        h_s, _, line = row.partition("\t")
-        if h_s.isdigit():
-            key = " ".join(line.split())
-            heights[key] = max(heights.get(key, 0), int(h_s))
+    for h, line, _box in layout_rows(layout):
+        key = " ".join(line.split())
+        heights[key] = max(heights.get(key, 0), h)
     found: dict[Decimal, tuple] = {}
     lines = _clean_lines(text)
     for idx, ln in enumerate(lines):
@@ -497,12 +543,15 @@ def amount_candidates(text: str, layout: str = "") -> list[Decimal]:
     return [a for a, _ in sorted(found.items(), key=lambda kv: kv[1])][:8]
 
 
-def parse_receipt(text: str, layout: str = "", now: datetime | None = None) -> ReceiptData:
+def parse_receipt(text: str, layout: str = "", now: datetime | None = None,
+                  image_path: str | None = None) -> ReceiptData:
     """Best-effort extraction from receipt text (OCR output or shared text).
 
-    layout (from the phone's text reader) has "height<TAB>line" rows; when
+    layout (from the phone's text reader) has "height<TAB>line<TAB>box" rows; when
     present the amount is taken from the tallest number on the screenshot.
     now: the current time, to sanity-check the time read from the receipt.
+    image_path: the screenshot; when the big amount's first character may be a misread ₹
+    (₹52 read as 752, or ₹72 read as 72), its shape in the picture decides (core/glyph.py).
     """
     text = (text or "")[:20_000]          # untrusted input from other apps: bounded work
     layout = (layout or "")[:40_000]
@@ -521,6 +570,10 @@ def parse_receipt(text: str, layout: str = "", now: datetime | None = None) -> R
     fix = rupee_read_as_two(line, _rupee_amounts([x for x in lines if x != line]), sign_seen) if line else None
     if fix:
         amount, alt, unsure, lead = fix
+        decided = _decide_from_picture(line, layout, image_path) if image_path else None
+        if decided is not None:
+            amount, alt = decided
+            unsure = False
     when, time_read = parse_when_checked(joined)
     when, when_note = settle_when(when, time_read, now)
     data = ReceiptData(
